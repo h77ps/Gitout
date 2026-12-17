@@ -10,7 +10,7 @@ use crate::tab::{Action, RepoTab, View};
 use crate::theme;
 use crate::views::{changes, compare, history, sidebar};
 
-pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings) -> Vec<Action> {
+pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Action> {
     let mut actions = Vec::new();
     egui::Panel::top("toolbar").show(ui, |ui| toolbar(ui, tab, settings, &mut actions));
     if let Some(snap) = &tab.snapshot

@@ -20,7 +20,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    scratch dir so your real settings and recent repos stay untouched.)
 2. **Click through the features added since the last pass**, all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus.
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus.
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
    `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
@@ -90,6 +90,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 
 ### Phase 2: Read views
 - [x] Status (staged/unstaged/untracked/conflicted)
+- [x] Changes list: List/Tree toggle (saved in settings). Tree mode groups files by folder, folders first, single-child folder chains compacted (`crates/core/src/`); right-click a folder to stage, unstage or discard everything in it, or copy its path. Conflicts stay a flat list. Seen rendering in the running app; folder menus not yet clicked.
 - [x] Diff model and diff viewer
 - [x] Log with graph lanes (unit tests: linear, branch/merge, octopus)
 - [x] Refs: local branches with ahead/behind, remotes, remote branches, tags
@@ -151,7 +152,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
   trip, tags, worktree add/remove/prune, compare (ahead/behind, three-dot diff, unrelated histories), external diff/merge tools via fake tools in git config, push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
-- [x] **App unit tests** (47): dialogs, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
+- [x] **App unit tests** (55): dialogs, file tree, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
 - [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.

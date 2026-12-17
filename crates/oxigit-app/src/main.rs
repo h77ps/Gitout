@@ -3,6 +3,7 @@
 mod app;
 mod askpass;
 mod dialogs;
+mod file_tree;
 mod highlight;
 mod settings;
 mod tab;

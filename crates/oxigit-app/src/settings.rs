@@ -24,6 +24,8 @@ pub struct Settings {
     pub diff_tool: String,
     /// External merge tool name; empty uses git config.
     pub merge_tool: String,
+    /// Show working-copy changes grouped by folder instead of as a flat list.
+    pub changes_tree: bool,
 }
 
 /// A tool setting as an override: `None` when empty, so git config decides.
@@ -47,6 +49,7 @@ impl Default for Settings {
             fetch_prune: true,
             diff_tool: String::new(),
             merge_tool: String::new(),
+            changes_tree: false,
         }
     }
 }

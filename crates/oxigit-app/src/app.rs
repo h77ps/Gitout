@@ -624,9 +624,12 @@ impl eframe::App for OxigitApp {
                 self.welcome(ui);
                 return;
             }
-            let settings = self.settings.clone();
+            let mut settings = self.settings.clone();
             let tab = &mut self.tabs[self.active];
-            let actions = views::repo::show(ui, tab, &settings);
+            let actions = views::repo::show(ui, tab, &mut settings);
+            if settings != self.settings {
+                self.settings = settings.clone();
+            }
             tab.apply(actions, &ctx, &settings);
 
             if let Some(d) = &mut tab.dialog {

@@ -5,16 +5,19 @@ use oxigit_core::Op;
 use oxigit_core::model::{ChangeKind, ConflictSide, DiffTarget, RepoState, StatusEntry};
 
 use crate::dialogs::Dialog;
+use crate::file_tree::{self, Node};
 use crate::settings::Settings;
 use crate::tab::{Action, RepoTab};
 use crate::theme;
 use crate::views::diff::{self, DiffMode};
 
-pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
     egui::Panel::left("changes_list").resizable(true).default_size(340.0).min_size(220.0).show(ui, |ui| {
         egui::Panel::bottom("commit_box").resizable(false).show(ui, |ui| commit_box(ui, tab, actions));
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| file_lists(ui, tab, actions));
+            layout_toggle(ui, &mut settings.changes_tree);
+            let tree = settings.changes_tree;
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| file_lists(ui, tab, tree, actions));
         });
     });
     egui::CentralPanel::default_margins().show(ui, |ui| {
@@ -43,7 +46,7 @@ fn split_path(p: &str) -> (&str, &str) {
     }
 }
 
-fn entry_row(ui: &mut Ui, e: &StatusEntry, selected: bool) -> egui::Response {
+fn entry_row(ui: &mut Ui, e: &StatusEntry, selected: bool, show_dir: bool) -> egui::Response {
     let (dir, file) = split_path(&e.path);
     ui.horizontal(|ui| {
         ui.label(RichText::new(e.kind.letter()).monospace().color(theme::kind_color(e.kind)).strong());
@@ -53,7 +56,7 @@ fn entry_row(ui: &mut Ui, e: &StatusEntry, selected: bool) -> egui::Response {
         let weak = style.visuals.weak_text_color();
         let font = egui::TextStyle::Body.resolve(style);
         job.append(file, 0.0, egui::TextFormat::simple(font.clone(), strong));
-        if !dir.is_empty() {
+        if show_dir && !dir.is_empty() {
             job.append(&format!("  {}", dir.trim_end_matches('/')), 0.0, egui::TextFormat::simple(font.clone(), weak));
         }
         if let Some(old) = &e.old_path {
@@ -71,7 +74,150 @@ fn section_header(ui: &mut Ui, title: &str, count: usize, add_buttons: impl FnOn
     });
 }
 
-fn file_lists(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
+/// Paths to stage/unstage for `entries`: staged renames also need their old path.
+fn op_paths<'a>(entries: impl IntoIterator<Item = &'a StatusEntry>, staged: bool) -> Vec<String> {
+    let mut paths = Vec::new();
+    for e in entries {
+        paths.push(e.path.clone());
+        if staged && let Some(old) = &e.old_path {
+            paths.push(old.clone());
+        }
+    }
+    paths
+}
+
+/// Confirmation for discarding unstaged changes in `paths`.
+fn discard_dialog(title: &str, what: &str, paths: Vec<String>) -> Action {
+    Action::Dialog(Dialog::Confirm {
+        title: title.into(),
+        message: format!("{what}? Untracked files will be deleted. This cannot be undone."),
+        op: Op::Discard { paths },
+        danger: true,
+    })
+}
+
+/// The list of unstaged or staged entries, flat or as a folder tree.
+struct EntryList<'a> {
+    entries: &'a [StatusEntry],
+    staged: bool,
+    selected: Option<(&'a str, bool)>,
+}
+
+impl EntryList<'_> {
+    fn show(&self, ui: &mut Ui, tree: bool, actions: &mut Vec<Action>) {
+        if tree {
+            let nodes = file_tree::build(self.entries.iter().map(|e| e.path.as_str()));
+            self.nodes(ui, &nodes, actions);
+        } else {
+            for e in self.entries {
+                self.file(ui, e, true, actions);
+            }
+        }
+    }
+
+    fn nodes(&self, ui: &mut Ui, nodes: &[Node], actions: &mut Vec<Action>) {
+        for n in nodes {
+            match n {
+                Node::File { index, .. } => self.file(ui, &self.entries[*index], false, actions),
+                Node::Dir { name, path, children, files } => {
+                    let header = RichText::new(format!("{name}/")).strong();
+                    let r = egui::CollapsingHeader::new(header)
+                        .id_salt(("changes_dir", self.staged, path.as_str()))
+                        .default_open(true)
+                        .show(ui, |ui| self.nodes(ui, children, actions));
+                    let r = r.header_response.on_hover_text(format!("{path} ({} file(s))", files.len()));
+                    r.context_menu(|ui| self.dir_menu(ui, path, files, actions));
+                }
+            }
+        }
+    }
+
+    fn dir_menu(&self, ui: &mut Ui, path: &str, files: &[usize], actions: &mut Vec<Action>) {
+        let entries = files.iter().map(|&i| &self.entries[i]);
+        let paths = op_paths(entries, self.staged);
+        if self.staged {
+            if ui.button("Unstage folder").clicked() {
+                actions.push(Action::Run(Op::Unstage { paths }));
+                ui.close();
+            }
+        } else {
+            if ui.button("Stage folder").clicked() {
+                actions.push(Action::Run(Op::Stage { paths: paths.clone() }));
+                ui.close();
+            }
+            if ui.button("Discard folder changes").clicked() {
+                let what = format!("Discard all unstaged changes in {} file(s) under {path}/", paths.len());
+                actions.push(discard_dialog("Discard folder changes", &what, paths));
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Copy path").clicked() {
+            actions.push(Action::Copy(path.to_string()));
+            ui.close();
+        }
+    }
+
+    fn file(&self, ui: &mut Ui, e: &StatusEntry, show_dir: bool, actions: &mut Vec<Action>) {
+        let staged = self.staged;
+        let r = entry_row(ui, e, self.selected == Some((e.path.as_str(), staged)), show_dir);
+        let paths = op_paths([e], staged);
+        if r.clicked() {
+            actions.push(Action::SelectChange { path: e.path.clone(), staged });
+        }
+        if r.double_clicked() {
+            actions.push(Action::Run(if staged {
+                Op::Unstage { paths: paths.clone() }
+            } else {
+                Op::Stage { paths: paths.clone() }
+            }));
+        }
+        r.context_menu(|ui| {
+            if staged {
+                if ui.button("Unstage").clicked() {
+                    actions.push(Action::Run(Op::Unstage { paths: paths.clone() }));
+                    ui.close();
+                }
+            } else {
+                if ui.button("Stage").clicked() {
+                    actions.push(Action::Run(Op::Stage { paths: paths.clone() }));
+                    ui.close();
+                }
+                let what = if e.kind == ChangeKind::Untracked { "Delete file" } else { "Discard changes" };
+                if ui.button(what).clicked() {
+                    actions.push(Action::Dialog(Dialog::Confirm {
+                        title: what.into(),
+                        message: format!("{what} in {}? This cannot be undone.", e.path),
+                        op: Op::Discard { paths: paths.clone() },
+                        danger: true,
+                    }));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if (staged || e.kind != ChangeKind::Untracked) && ui.button("Open in diff tool").clicked() {
+                let target = if staged { DiffTarget::Staged } else { DiffTarget::Unstaged };
+                actions.push(Action::DiffTool { target, path: e.path.clone() });
+                ui.close();
+            }
+            if ui.button("Copy path").clicked() {
+                actions.push(Action::Copy(e.path.clone()));
+                ui.close();
+            }
+        });
+    }
+}
+
+fn layout_toggle(ui: &mut Ui, tree: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.weak("View");
+        ui.selectable_value(tree, false, "List").on_hover_text("Flat list of files");
+        ui.selectable_value(tree, true, "Tree").on_hover_text("Files grouped by folder");
+    });
+    ui.add_space(2.0);
+}
+
+fn file_lists(ui: &mut Ui, tab: &mut RepoTab, tree: bool, actions: &mut Vec<Action>) {
     let Some(snap) = &tab.snapshot else {
         ui.spinner();
         return;
@@ -123,60 +269,19 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         ui.separator();
     }
 
-    let unstaged_paths: Vec<String> = status.unstaged.iter().map(|e| e.path.clone()).collect();
     section_header(ui, "Unstaged", status.unstaged.len(), |ui| {
         if !status.unstaged.is_empty() {
             if ui.small_button("Stage all").clicked() {
                 actions.push(Action::Run(Op::StageAll));
             }
             if ui.small_button("Discard all").clicked() {
-                actions.push(Action::Dialog(Dialog::Confirm {
-                    title: "Discard all changes".into(),
-                    message: format!(
-                        "Discard all unstaged changes in {} file(s)? Untracked files will be deleted. This cannot be undone.",
-                        unstaged_paths.len()
-                    ),
-                    op: Op::Discard { paths: unstaged_paths.clone() },
-                    danger: true,
-                }));
+                let paths = op_paths(&status.unstaged, false);
+                let what = format!("Discard all unstaged changes in {} file(s)", paths.len());
+                actions.push(discard_dialog("Discard all changes", &what, paths));
             }
         }
     });
-    for e in &status.unstaged {
-        let selected = sel == Some((e.path.as_str(), false));
-        let r = entry_row(ui, e, selected);
-        if r.clicked() {
-            actions.push(Action::SelectChange { path: e.path.clone(), staged: false });
-        }
-        if r.double_clicked() {
-            actions.push(Action::Run(Op::Stage { paths: vec![e.path.clone()] }));
-        }
-        r.context_menu(|ui| {
-            if ui.button("Stage").clicked() {
-                actions.push(Action::Run(Op::Stage { paths: vec![e.path.clone()] }));
-                ui.close();
-            }
-            let what = if e.kind == ChangeKind::Untracked { "Delete file" } else { "Discard changes" };
-            if ui.button(what).clicked() {
-                actions.push(Action::Dialog(Dialog::Confirm {
-                    title: what.into(),
-                    message: format!("{what} in {}? This cannot be undone.", e.path),
-                    op: Op::Discard { paths: vec![e.path.clone()] },
-                    danger: true,
-                }));
-                ui.close();
-            }
-            ui.separator();
-            if e.kind != ChangeKind::Untracked && ui.button("Open in diff tool").clicked() {
-                actions.push(Action::DiffTool { target: DiffTarget::Unstaged, path: e.path.clone() });
-                ui.close();
-            }
-            if ui.button("Copy path").clicked() {
-                actions.push(Action::Copy(e.path.clone()));
-                ui.close();
-            }
-        });
-    }
+    EntryList { entries: &status.unstaged, staged: false, selected: sel }.show(ui, tree, actions);
     ui.separator();
 
     section_header(ui, "Staged", status.staged.len(), |ui| {
@@ -184,35 +289,7 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
             actions.push(Action::Run(Op::UnstageAll));
         }
     });
-    for e in &status.staged {
-        let selected = sel == Some((e.path.as_str(), true));
-        let r = entry_row(ui, e, selected);
-        let mut paths = vec![e.path.clone()];
-        if let Some(old) = &e.old_path {
-            paths.push(old.clone());
-        }
-        if r.clicked() {
-            actions.push(Action::SelectChange { path: e.path.clone(), staged: true });
-        }
-        if r.double_clicked() {
-            actions.push(Action::Run(Op::Unstage { paths: paths.clone() }));
-        }
-        r.context_menu(|ui| {
-            if ui.button("Unstage").clicked() {
-                actions.push(Action::Run(Op::Unstage { paths: paths.clone() }));
-                ui.close();
-            }
-            ui.separator();
-            if ui.button("Open in diff tool").clicked() {
-                actions.push(Action::DiffTool { target: DiffTarget::Staged, path: e.path.clone() });
-                ui.close();
-            }
-            if ui.button("Copy path").clicked() {
-                actions.push(Action::Copy(e.path.clone()));
-                ui.close();
-            }
-        });
-    }
+    EntryList { entries: &status.staged, staged: true, selected: sel }.show(ui, tree, actions);
     if status.is_clean() {
         ui.add_space(20.0);
         ui.vertical_centered(|ui| ui.weak("Working tree clean"));
@@ -291,7 +368,50 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
 
 #[cfg(test)]
 mod tests {
-    use super::split_path;
+    use super::*;
+
+    fn entry(path: &str, old: Option<&str>) -> StatusEntry {
+        StatusEntry { path: path.into(), old_path: old.map(Into::into), kind: ChangeKind::Modified }
+    }
+
+    #[test]
+    fn op_paths_include_old_rename_path_only_when_staged() {
+        let es = [entry("a/new.rs", Some("a/old.rs")), entry("b.rs", None)];
+        assert_eq!(op_paths(&es, true), ["a/new.rs", "a/old.rs", "b.rs"]);
+        assert_eq!(op_paths(&es, false), ["a/new.rs", "b.rs"]);
+    }
+
+    #[test]
+    fn discard_dialog_wraps_paths_in_a_dangerous_confirm() {
+        match discard_dialog("T", "Discard 1 file(s) under a/", vec!["a/x".into()]) {
+            Action::Dialog(Dialog::Confirm { op: Op::Discard { paths }, danger, message, .. }) => {
+                assert_eq!(paths, ["a/x"]);
+                assert!(danger);
+                assert!(message.starts_with("Discard 1 file(s) under a/?"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn both_layouts_render_without_actions() {
+        let es = [entry("src/app/main.rs", None), entry("src/lib.rs", Some("src/old.rs")), entry("README.md", None)];
+        let ctx = egui::Context::default();
+        for tree in [false, true] {
+            for staged in [false, true] {
+                let mut actions = Vec::new();
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    EntryList { entries: &es, staged, selected: Some(("src/lib.rs", staged)) }.show(
+                        ui,
+                        tree,
+                        &mut actions,
+                    );
+                });
+                out.textures_delta.clear();
+                assert!(actions.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn splits_paths() {
