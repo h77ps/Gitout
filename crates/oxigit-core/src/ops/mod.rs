@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::GitCli;
 use crate::error::{Error, Result};
-use crate::model::{ConflictSide, MergeMode, RepoState, ResetMode, TodoItem, WorktreeKind};
+use crate::model::{ConflictSide, MergeMode, PushForce, RepoState, ResetMode, TodoItem, WorktreeKind};
 use crate::repo::Repo;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,7 +158,7 @@ pub enum Op {
         remote: String,
         branch: String,
         set_upstream: bool,
-        force_with_lease: bool,
+        force: PushForce,
     },
     DeleteRemoteBranch {
         remote: String,
@@ -583,13 +583,15 @@ impl Repo {
             Pull { rebase } => {
                 stream(&["pull", "--progress", if *rebase { "--rebase" } else { "--no-rebase" }], progress)
             }
-            Push { remote, branch, set_upstream, force_with_lease } => {
+            Push { remote, branch, set_upstream, force } => {
                 let mut args = vec!["push", "--progress"];
                 if *set_upstream {
                     args.push("--set-upstream");
                 }
-                if *force_with_lease {
-                    args.push("--force-with-lease");
+                match force {
+                    PushForce::No => {}
+                    PushForce::WithLease => args.push("--force-with-lease"),
+                    PushForce::Force => args.push("--force"),
                 }
                 args.push(remote);
                 args.push(branch);

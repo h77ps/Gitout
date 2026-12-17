@@ -133,11 +133,12 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Repository tabs show only the repo name; the branch is in the toolbar and the tab tooltip.
 - [x] Open in editor: toolbar button next to Commands, Repository menu item and Ctrl+Shift+E open the tab's folder with the command from Settings → Editor / IDE (default `code`; on macOS `open -a "Visual Studio Code"`). `{path}` places the folder, otherwise it is appended; Windows runs it through `cmd /C` so `code.cmd` works. The button is named after the editor (VS Code, Zed, IntelliJ IDEA…). Launch unit-tested with a stand-in command, and seen opening VS Code on Linux from the running app (2026-12-17); the button itself not yet clicked.
 - [x] Toolbar fits narrow windows: the branch is laid out first on the right (truncated when long), buttons drop their labels when they would not fit, and anything left over is clipped instead of overlapping. Checked in screenshots at 1280, 1000 and 800 px.
-- [x] Rejected push: when git rejects a push as non-fast-forward (branch rewritten by a rebase or amend), a
-  "Push rejected" dialog offers Force push (with lease). Not offered for "fetch first" (unseen commits on the
-  remote: pull instead) or when the lease itself refused. Unit-tested on git's messages and seen appearing in
-  the running app after a real rejected push; the Force push button not yet clicked. The Push dialog still has
-  the force-with-lease checkbox; plain `--force` is not offered.
+- [x] Force push: the Push dialog chooses No / With lease (`--force-with-lease`) / Force (`--force`). When git
+  rejects a push, a "Push rejected" dialog offers the force that would get through: with lease for
+  "non-fast-forward" (branch rewritten by a rebase or amend), plain force for "fetch first" (unseen commits on
+  the remote; the dialog recommends pulling) and when the lease is refused ("stale info"). Core integration test
+  (lease refused, plain force overwrites); unit tests on git's messages; both dialogs seen in the running app
+  after real rejected pushes. The force buttons not yet clicked.
 - [x] Submodules: sidebar section listing each submodule with its state (not cloned, at another commit than
   recorded, modified inside); toolbar "Submodules" button (only when there are any; outlined amber when one
   needs attention) and Repository menu run `git submodule update --init --recursive`. Per submodule: Update,

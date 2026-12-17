@@ -372,6 +372,17 @@ pub struct SubmoduleInfo {
 
 // ---------- operation parameters ----------
 
+/// Whether a push may replace commits on the remote branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PushForce {
+    #[default]
+    No,
+    /// `--force-with-lease`: refused if the remote branch moved since the last fetch.
+    WithLease,
+    /// `--force`: replaces whatever the remote branch has.
+    Force,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MergeMode {
     #[default]

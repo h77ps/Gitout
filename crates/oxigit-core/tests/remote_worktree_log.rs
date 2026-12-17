@@ -1,14 +1,14 @@
 mod common;
 
 use common::*;
-use oxigit_core::model::{RefKind, WorktreeKind};
+use oxigit_core::model::{PushForce, RefKind, WorktreeKind};
 use oxigit_core::{Op, Repo, ops};
 
 fn with_remote() -> (TestRepo, tempfile::TempDir) {
     let t = TestRepo::new();
     let remote = bare_remote();
     t.run(Op::AddRemote { name: s("origin"), url: remote.path().to_string_lossy().into_owned() });
-    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: true, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: true, force: PushForce::No });
     (t, remote)
 }
 
@@ -43,7 +43,7 @@ fn push_sets_upstream_and_tracks_ahead_behind() {
     t.commit_file("a.txt", "a\n", "a");
     let b = &t.repo.branches().unwrap()[0];
     assert_eq!((b.ahead, b.behind), (1, 0));
-    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force: PushForce::No });
     let b = &t.repo.branches().unwrap()[0];
     assert_eq!((b.ahead, b.behind), (0, 0));
 }
@@ -55,7 +55,7 @@ fn clone_fetch_pull() {
     assert_eq!(other.head().unwrap().branch.as_deref(), Some("main"));
 
     t.commit_file("new.txt", "n\n", "upstream change");
-    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force: PushForce::No });
 
     other.execute(&Op::Fetch { remote: None, prune: true }).unwrap();
     let b = &other.branches().unwrap()[0];
@@ -70,7 +70,7 @@ fn pull_with_rebase_on_diverged() {
     let (t, remote) = with_remote();
     let (_d, other) = clone_of(&remote);
     t.commit_file("up.txt", "u\n", "upstream");
-    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force: PushForce::No });
     std::fs::write(other.workdir().join("local.txt"), "l\n").unwrap();
     other.execute(&Op::StageAll).unwrap();
     other.execute(&Op::Commit { message: s("local"), amend: false, signoff: false, allow_empty: false }).unwrap();
@@ -84,13 +84,30 @@ fn pull_with_rebase_on_diverged() {
 fn force_with_lease_push_and_remote_branch_delete() {
     let (t, _r) = with_remote();
     t.commit_file("a.txt", "a\n", "a");
-    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force: PushForce::No });
     t.git(&["reset", "-q", "--hard", "HEAD~1"]);
-    t.run_err(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force_with_lease: false });
-    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force_with_lease: true });
+    t.run_err(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force: PushForce::No });
+    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force: PushForce::WithLease });
+
+    // someone else pushes; without a fetch the lease refuses, plain force overwrites
+    let (_d, other) = clone_of(&_r);
+    std::fs::write(other.workdir().join("theirs.txt"), "t\n").unwrap();
+    git_in(other.workdir(), &["add", "theirs.txt"]);
+    git_in(other.workdir(), &["commit", "-q", "-m", "theirs"]);
+    git_in(other.workdir(), &["push", "-q", "origin", "main"]);
+    t.commit_file("mine.txt", "m\n", "mine");
+    let e = t.run_err(Op::Push {
+        remote: s("origin"),
+        branch: s("main"),
+        set_upstream: false,
+        force: PushForce::WithLease,
+    });
+    assert!(e.contains("stale info"), "{e}");
+    t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force: PushForce::Force });
+    assert_eq!(git_in(_r.path(), &["log", "-1", "--format=%s", "main"]), "mine");
 
     t.git(&["branch", "topic"]);
-    t.run(Op::Push { remote: s("origin"), branch: s("topic"), set_upstream: true, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("topic"), set_upstream: true, force: PushForce::No });
     assert!(t.repo.remotes().unwrap()[0].branches.iter().any(|b| b.name == "origin/topic"));
     t.run(Op::DeleteRemoteBranch { remote: s("origin"), branch: s("topic") });
     assert!(!t.repo.remotes().unwrap()[0].branches.iter().any(|b| b.name == "origin/topic"));
@@ -100,7 +117,7 @@ fn force_with_lease_push_and_remote_branch_delete() {
 fn checkout_remote_branch_creates_tracking_branch() {
     let (t, remote) = with_remote();
     t.git(&["branch", "topic"]);
-    t.run(Op::Push { remote: s("origin"), branch: s("topic"), set_upstream: false, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("topic"), set_upstream: false, force: PushForce::No });
     let (_d, other) = clone_of(&remote);
     other.execute(&Op::CheckoutRemote { remote_branch: s("origin/topic"), local_name: s("topic") }).unwrap();
     let h = other.head().unwrap();
@@ -223,13 +240,13 @@ fn log_of_unborn_is_empty() {
 fn worktree_from_remote_branch_tracks_it_and_fetches_when_missing() {
     let (t, remote) = with_remote();
     t.git(&["branch", "fetched"]);
-    t.run(Op::Push { remote: s("origin"), branch: s("fetched"), set_upstream: false, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("fetched"), set_upstream: false, force: PushForce::No });
     let (_d, other) = clone_of(&remote);
     // pushed after the clone, so `other` has never fetched them
     t.git(&["branch", "later"]);
     t.git(&["branch", "feature/later2"]);
-    t.run(Op::Push { remote: s("origin"), branch: s("later"), set_upstream: false, force_with_lease: false });
-    t.run(Op::Push { remote: s("origin"), branch: s("feature/later2"), set_upstream: false, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("later"), set_upstream: false, force: PushForce::No });
+    t.run(Op::Push { remote: s("origin"), branch: s("feature/later2"), set_upstream: false, force: PushForce::No });
 
     let root = tempfile::TempDir::new().unwrap();
     let add = |dir: &str, branch: &str| {

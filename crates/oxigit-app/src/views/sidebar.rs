@@ -6,7 +6,7 @@ use std::path::Path;
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
 use oxigit_core::Op;
-use oxigit_core::model::{BranchInfo, RepoSnapshot, SubmoduleState};
+use oxigit_core::model::{BranchInfo, PushForce, RepoSnapshot, SubmoduleState};
 
 use crate::dialogs::{Dialog, WorktreeMode};
 use crate::settings::Settings;
@@ -280,7 +280,7 @@ fn branch_menu(ui: &mut Ui, b: &BranchInfo, current: &str, snap: &RepoSnapshot, 
                 remote,
                 branch: b.name.clone(),
                 set_upstream: b.upstream.is_none(),
-                force_with_lease: false,
+                force: PushForce::No,
             }),
             ui,
         );

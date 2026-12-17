@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use oxigit_core::model::{CommitInfo, DiffTarget, LogData, RepoSnapshot};
+use oxigit_core::model::{CommitInfo, DiffTarget, LogData, PushForce, RepoSnapshot};
 use oxigit_core::{CommandRecord, Op, Repo};
 
 use crate::dialogs::Dialog;
@@ -657,29 +657,48 @@ impl RepoTab {
 /// Removes git's noisy prefixes from error text for display.
 /// Error toast for a failed operation: a cleaned-up summary, with git's
 /// complete output kept for the details window.
-/// After a push is rejected because the branches diverged (as after a rebase or amend), offers to
-/// push again with `--force-with-lease`. Not when the remote has commits that were never fetched:
-/// those are someone else's work, and the lease would refuse anyway.
+/// After git rejects a push, offers to push again with the force that would get through:
+/// `--force-with-lease` when the branch was rewritten (as after a rebase or amend) over commits
+/// already fetched, plain `--force` when the remote has commits never fetched or the lease refused.
+/// Both ask first, saying what would be lost.
 pub fn force_push_offer(op: &Op, err: &str) -> Option<Dialog> {
-    let Op::Push { remote, branch, set_upstream, force_with_lease: false } = op else { return None };
-    let rejected = err.lines().any(|l| l.contains("[rejected]") && l.contains("(non-fast-forward)"));
-    if !rejected {
-        return None;
-    }
+    let Op::Push { remote, branch, set_upstream, force } = op else { return None };
+    let reason = err.lines().find(|l| l.contains("[rejected]"))?;
+    let has = |why: &str| reason.contains(&format!("({why})"));
+    let target = format!("{remote}/{branch}");
+    let (next, message) = match force {
+        PushForce::No if has("non-fast-forward") => (
+            PushForce::WithLease,
+            format!(
+                "{target} has commits that {branch} no longer has, as happens after a rebase or amend.\n\n\
+                 Force push with lease replaces them with your branch. It is refused if someone pushed to \
+                 {target} since your last fetch, so no work you have not seen is lost.\n\n\
+                 If those commits should be kept, cancel and pull instead."
+            ),
+        ),
+        PushForce::No if has("fetch first") => (
+            PushForce::Force,
+            format!(
+                "{target} has commits you have not fetched, probably pushed by someone else.\n\n\
+                 Usually you should cancel and pull, to combine their work with yours.\n\n\
+                 Force push overwrites {target} with your branch, and their commits are lost from it."
+            ),
+        ),
+        PushForce::WithLease if has("stale info") => (
+            PushForce::Force,
+            format!(
+                "The force push with lease was refused: {target} changed since your last fetch, so it has \
+                 commits you have not seen.\n\n\
+                 Usually you should cancel and fetch, to look at them first.\n\n\
+                 Force push overwrites {target} with your branch, and those commits are lost from it."
+            ),
+        ),
+        _ => return None,
+    };
     Some(Dialog::Confirm {
         title: "Push rejected".into(),
-        message: format!(
-            "{remote}/{branch} has commits that {branch} no longer has, as happens after a rebase or amend.\n\n\
-             Force push with lease replaces them with your branch. It is refused if someone pushed to \
-             {remote}/{branch} since your last fetch, so no work you have not seen is lost.\n\n\
-             If those commits should be kept, cancel and pull instead."
-        ),
-        op: Op::Push {
-            remote: remote.clone(),
-            branch: branch.clone(),
-            set_upstream: *set_upstream,
-            force_with_lease: true,
-        },
+        message,
+        op: Op::Push { remote: remote.clone(), branch: branch.clone(), set_upstream: *set_upstream, force: next },
         danger: true,
     })
 }
@@ -706,27 +725,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_diverged_push_offers_force_with_lease_and_others_do_not() {
-        let push = |force| Op::Push {
-            remote: "origin".into(),
-            branch: "main".into(),
-            set_upstream: false,
-            force_with_lease: force,
-        };
+    fn rejected_pushes_offer_the_force_that_would_work() {
+        let push = |force| Op::Push { remote: "origin".into(), branch: "main".into(), set_upstream: false, force };
         let err = |why: &str| {
             format!(
                 "git push failed: To /x/remote.git\n ! [rejected]        main -> main ({why})\nerror: failed to push some refs to '/x'\n"
             )
         };
-        match force_push_offer(&push(false), &err("non-fast-forward")) {
-            Some(Dialog::Confirm { op, danger: true, .. }) => assert_eq!(op, push(true)),
+        let offered = |op: &Op, e: &str| match force_push_offer(op, e) {
+            Some(Dialog::Confirm { op: Op::Push { force, .. }, danger: true, .. }) => Some(force),
+            None => None,
             other => panic!("{other:?}"),
-        }
-        assert!(force_push_offer(&push(false), &err("fetch first")).is_none(), "unseen commits: pull instead");
-        assert!(force_push_offer(&push(true), &err("stale info")).is_none());
-        assert!(force_push_offer(&push(true), &err("non-fast-forward")).is_none(), "already forced");
-        assert!(force_push_offer(&push(false), "could not read Username").is_none());
-        assert!(force_push_offer(&Op::Fetch { remote: None, prune: false }, &err("non-fast-forward")).is_none());
+        };
+        // rewritten history the remote already showed us: the lease is enough
+        assert_eq!(offered(&push(PushForce::No), &err("non-fast-forward")), Some(PushForce::WithLease));
+        // commits we never fetched, or the lease refused: only plain force would push
+        assert_eq!(offered(&push(PushForce::No), &err("fetch first")), Some(PushForce::Force));
+        assert_eq!(offered(&push(PushForce::WithLease), &err("stale info")), Some(PushForce::Force));
+        // nothing left to offer
+        assert_eq!(offered(&push(PushForce::Force), &err("non-fast-forward")), None);
+        assert_eq!(offered(&push(PushForce::WithLease), &err("non-fast-forward")), None);
+        assert_eq!(offered(&push(PushForce::No), "could not read Username"), None);
+        assert_eq!(offered(&Op::Fetch { remote: None, prune: false }, &err("non-fast-forward")), None);
     }
 
     fn tool_with(old: &str, new: &str) -> DiffToolState {

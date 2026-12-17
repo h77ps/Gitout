@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{RichText, Ui};
 use oxigit_core::Op;
-use oxigit_core::model::{MergeMode, RepoSnapshot, ResetMode, WorktreeKind};
+use oxigit_core::model::{MergeMode, PushForce, RepoSnapshot, ResetMode, WorktreeKind};
 
 use crate::tab::Action;
 use crate::theme;
@@ -31,7 +31,7 @@ pub enum Dialog {
     LockWorktree { path: PathBuf, reason: String },
     AddRemote { name: String, url: String },
     RenameRemote { old: String, new: String },
-    Push { remote: String, branch: String, set_upstream: bool, force_with_lease: bool },
+    Push { remote: String, branch: String, set_upstream: bool, force: PushForce },
     CheckoutDirty { target: String },
     CheckoutRemote { remote_branch: String, local_name: String },
     SetUpstream { branch: String, upstream: String },
@@ -141,11 +141,11 @@ impl Dialog {
                 validate_ref_name(new)?;
                 run(Op::RenameRemote { old: old.clone(), new: new.trim().into() })
             }
-            Dialog::Push { remote, branch, set_upstream, force_with_lease } => run(Op::Push {
+            Dialog::Push { remote, branch, set_upstream, force } => run(Op::Push {
                 remote: required(remote, "Remote")?,
                 branch: required(branch, "Branch")?,
                 set_upstream: *set_upstream,
-                force_with_lease: *force_with_lease,
+                force: *force,
             }),
             // primary = carry changes over
             Dialog::CheckoutDirty { target } => run(Op::Checkout { target: target.clone() }),
@@ -167,7 +167,8 @@ impl Dialog {
 
     fn primary_label(&self) -> &'static str {
         match self {
-            Dialog::Confirm { op: Op::Push { force_with_lease: true, .. }, .. } => "Force push",
+            Dialog::Confirm { op: Op::Push { force: PushForce::WithLease, .. }, .. } => "Force push",
+            Dialog::Confirm { op: Op::Push { force: PushForce::Force, .. }, .. } => "Force push (overwrite)",
             Dialog::Confirm { .. } => "Confirm",
             Dialog::CreateBranch { .. } => "Create",
             Dialog::RenameBranch { .. } | Dialog::RenameRemote { .. } => "Rename",
@@ -195,7 +196,7 @@ impl Dialog {
             Dialog::Reset { mode, .. } => *mode == ResetMode::Hard,
             Dialog::RemoveWorktree { force, .. } => *force,
             Dialog::DeleteBranch { .. } => true,
-            Dialog::Push { force_with_lease, .. } => *force_with_lease,
+            Dialog::Push { force, .. } => *force != PushForce::No,
             _ => false,
         }
     }
@@ -382,7 +383,7 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             ui.weak("Clones it into the folder, with its own submodules, and stages it. Commit to record it.");
         }
         Dialog::RenameRemote { new, .. } => focus(text_row(ui, "New name", new, "")),
-        Dialog::Push { remote, branch, set_upstream, force_with_lease } => {
+        Dialog::Push { remote, branch, set_upstream, force } => {
             let remotes: Vec<String> =
                 snapshot.map(|s| s.remotes.iter().map(|r| r.name.clone()).collect()).unwrap_or_default();
             ui.horizontal(|ui| {
@@ -395,7 +396,17 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             });
             text_row(ui, "Branch", branch, "");
             ui.checkbox(set_upstream, "Set as upstream (-u)");
-            ui.checkbox(force_with_lease, "Force with lease (overwrite remote history safely)");
+            ui.add_space(4.0);
+            ui.label("Force");
+            ui.radio_value(force, PushForce::No, "No: only add commits");
+            ui.radio_value(
+                force,
+                PushForce::WithLease,
+                "With lease: replace commits you have fetched (after a rebase or amend)",
+            )
+            .on_hover_text("git push --force-with-lease: refused if someone pushed since your last fetch");
+            ui.radio_value(force, PushForce::Force, "Force: replace whatever the remote has")
+                .on_hover_text("git push --force: commits on the remote that you do not have are lost");
         }
         Dialog::CheckoutDirty { target } => {
             ui.label(format!("You have uncommitted changes. How do you want to check out {}?", short_target(target)));

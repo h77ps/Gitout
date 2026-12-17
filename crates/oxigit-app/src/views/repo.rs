@@ -3,7 +3,7 @@
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
 use oxigit_core::Op;
-use oxigit_core::model::RepoState;
+use oxigit_core::model::{PushForce, RepoState};
 
 use crate::dialogs::{Dialog, WorktreeMode};
 use crate::settings::Settings;
@@ -160,7 +160,7 @@ fn toolbar_buttons(
             remote,
             branch,
             set_upstream: b.upstream.is_none(),
-            force_with_lease: false,
+            force: PushForce::No,
         }));
     }
     ui.separator();
