@@ -1,0 +1,101 @@
+use std::collections::HashMap;
+
+use git2::{Commit, Sort};
+
+use crate::error::Result;
+use crate::graph;
+use crate::model::{CommitInfo, LogData, RefKind, RefLabel};
+use crate::read::lossy;
+use crate::repo::Repo;
+
+pub(crate) fn commit_info_from(c: &Commit) -> CommitInfo {
+    let id = c.id().to_string();
+    let author = c.author();
+    let committer = c.committer();
+    CommitInfo {
+        short_id: id[..7.min(id.len())].to_string(),
+        id,
+        summary: c.summary_bytes().map(lossy).unwrap_or_default(),
+        message: lossy(c.message_bytes()),
+        author_name: lossy(author.name_bytes()),
+        author_email: lossy(author.email_bytes()),
+        author_time: author.when().seconds(),
+        author_offset: author.when().offset_minutes(),
+        committer_name: lossy(committer.name_bytes()),
+        committer_email: lossy(committer.email_bytes()),
+        committer_time: committer.when().seconds(),
+        parents: c.parent_ids().map(|p| p.to_string()).collect(),
+    }
+}
+
+impl Repo {
+    /// History of all local branches, remote branches, tags and HEAD.
+    pub fn log(&self, limit: usize) -> Result<LogData> {
+        let repo = self.git2()?;
+        let mut walk = repo.revwalk()?;
+        walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
+        let mut any = false;
+        if let Ok(h) = repo.head()
+            && let Some(t) = h.target()
+        {
+            walk.push(t)?;
+            any = true;
+        }
+        let mut labels: HashMap<String, Vec<RefLabel>> = HashMap::new();
+        let head_ref = repo.head().ok().map(|h| lossy(h.name_bytes()));
+        let detached = repo.head_detached().unwrap_or(false);
+
+        for r in repo.references()? {
+            let r = r?;
+            let Ok(name) = r.name().map(str::to_string) else { continue };
+            if r.symbolic_target_bytes().is_some() {
+                continue;
+            }
+            let (kind, short) = if let Some(s) = name.strip_prefix("refs/heads/") {
+                (RefKind::LocalBranch, s)
+            } else if let Some(s) = name.strip_prefix("refs/remotes/") {
+                (RefKind::RemoteBranch, s)
+            } else if let Some(s) = name.strip_prefix("refs/tags/") {
+                (RefKind::Tag, s)
+            } else {
+                continue;
+            };
+            let Ok(commit) = r.peel_to_commit() else { continue };
+            let _ = walk.push(commit.id());
+            any = true;
+            labels.entry(commit.id().to_string()).or_default().push(RefLabel {
+                name: short.to_string(),
+                kind,
+                is_head: !detached && head_ref.as_deref() == Some(name.as_str()),
+            });
+        }
+        if detached
+            && let Ok(h) = repo.head()
+            && let Some(t) = h.target()
+        {
+            labels
+                .entry(t.to_string())
+                .or_default()
+                .insert(0, RefLabel { name: "HEAD".into(), kind: RefKind::Head, is_head: true });
+        }
+        for v in labels.values_mut() {
+            v.sort_by_key(|l| (!l.is_head, l.kind as u8, l.name.clone()));
+        }
+        if !any {
+            return Ok(LogData::default());
+        }
+
+        let mut commits = Vec::new();
+        let mut truncated = false;
+        for oid in walk {
+            if commits.len() >= limit {
+                truncated = true;
+                break;
+            }
+            let c = repo.find_commit(oid?)?;
+            commits.push(commit_info_from(&c));
+        }
+        let graph = graph::compute(commits.iter().map(|c| (c.id.as_str(), c.parents.as_slice())));
+        Ok(LogData { commits, graph, labels, truncated })
+    }
+}
