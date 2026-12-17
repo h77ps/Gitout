@@ -228,6 +228,28 @@ pub enum DiffTarget {
     Range { from: String, to: String },
 }
 
+/// The two sides of a file for the diff tool; `None` where the file does not exist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileVersions {
+    pub path: String,
+    pub old: Option<String>,
+    pub new: Option<String>,
+    pub old_label: String,
+    pub new_label: String,
+}
+
+/// The three index stages of a conflicted file; `None` where a side has no version (deleted).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictVersions {
+    pub path: String,
+    pub base: Option<String>,
+    pub ours: Option<String>,
+    pub theirs: Option<String>,
+    /// Readable names for the two sides, e.g. the branch names.
+    pub ours_label: String,
+    pub theirs_label: String,
+}
+
 /// How `other` relates to `base` (see [`crate::Repo::compare`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comparison {

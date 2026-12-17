@@ -97,6 +97,12 @@ pub enum Op {
     MarkResolved {
         paths: Vec<String>,
     },
+    /// Write a merge tool's result to the working file, and `git add` it when `mark_resolved`.
+    SaveMergeResult {
+        path: String,
+        content: String,
+        mark_resolved: bool,
+    },
     MergeTool {
         path: String,
         /// Tool name; `None` uses git's `merge.tool`.
@@ -224,6 +230,8 @@ impl Op {
             Skip => "Skip".into(),
             ResolveConflict { path, side } => format!("Resolve {path} using {side:?}"),
             MarkResolved { paths } => format!("Mark {} resolved", count(paths)),
+            SaveMergeResult { path, mark_resolved: true, .. } => format!("Resolve {path}"),
+            SaveMergeResult { path, .. } => format!("Save {path}"),
             MergeTool { path, .. } => format!("Merge tool for {path}"),
             Reset { target, mode } => format!("Reset ({mode:?}) to {}", short(target)),
             Revert { commit } => format!("Revert {}", short(commit)),
@@ -468,6 +476,14 @@ impl Repo {
             },
             ResolveConflict { path, side } => self.resolve_conflict(cli, path, *side),
             MarkResolved { paths } => run(&args_with_paths(&["add", "-A"], paths)),
+            SaveMergeResult { path, content, mark_resolved } => {
+                let file = self.workdir().join(path);
+                if !file.starts_with(self.workdir()) || path.split(['/', '\\']).any(|c| c == "..") {
+                    return Err(Error::other(format!("{path} is outside the repository")));
+                }
+                std::fs::write(&file, content)?;
+                if *mark_resolved { run(&["add", "--", path]) } else { Ok(String::new()) }
+            }
             MergeTool { path, tool } => {
                 let tool = self.resolve_tool(ToolKind::Merge, tool.as_deref())?;
                 run(&["mergetool", "--no-prompt", &format!("--tool={tool}"), "--", path])

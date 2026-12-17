@@ -153,6 +153,24 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   - Window icon: set through eframe, and on Wayland through the `.desktop` app ID. It shows no icon under X11/XWayland
     (`_NET_WM_ICON` is empty); low priority.
 
+### Phase 6: Built-in diff and merge tools
+Merge tool modelled on Rider's: left (ours) | editable result | right (theirs). Both tools open inside the repo
+tab. External tools stay available from context menus.
+- [x] Core engine: `similar` (Histogram) line diffs. `textdiff.rs`: lines that keep their terminators,
+  side-by-side rows with fillers, numbered changes, and word-level ranges. `merge.rs`: `Merge3` chunks
+  (unchanged / ours / theirs / both / conflict) and `auto_merge`. Clean merges match `git merge-file` on 194
+  generated cases.
+- [x] Readers: `conflict_versions` (index stages, with side labels per merge/rebase/cherry-pick/revert) and
+  `file_versions` for every `DiffTarget`. Binary, non-UTF-8 and files over 8 MB are refused.
+  `Op::SaveMergeResult` writes the file and optionally `git add`s it.
+- [ ] Side-by-side diff tool view (`View::DiffTool`) with next/previous change and ignore-whitespace, opened by
+  "Open in diff tool"; Unified / Side-by-side toggle in the diff panes.
+- [ ] Merge tool state (accept / ignore per side, both, take all from one side, apply non-conflicting, free
+  editing with chunk remapping, undo/redo, navigation), unit-tested.
+- [ ] Merge tool view (three columns, gutter buttons, connectors, toolbar, shortcuts), opened from the
+  Conflicts list and the conflict banner.
+- [ ] `oxigit --difftool` / `--mergetool` for use from git, and a Settings button that registers them.
+
 ## Verification
 - [x] **Core integration tests** (`crates/oxigit-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs
   squash merge, conflict resolve/continue/abort, rebase incl. conflicts/skip/autostash, interactive rebase

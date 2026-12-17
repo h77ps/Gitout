@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 git2 = { version = "0.21.0", features = ["vendored-libgit2"] }
 serde = { version = "1.0.230", features = ["derive"] }
+similar = "3.3.0"
 thiserror = "2.0.21"
 
 [dev-dependencies]

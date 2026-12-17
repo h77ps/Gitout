@@ -4,15 +4,17 @@ pub mod cli;
 pub mod error;
 pub mod graph;
 pub mod helper;
+pub mod merge;
 pub mod model;
 pub mod ops;
 pub mod patch;
 mod read;
 mod repo;
+pub mod textdiff;
 
 pub use cli::{CommandRecord, GitCli, Logger, git_version};
 pub use error::{Error, Result};
 pub use git2;
 pub use ops::Op;
-pub use read::MAX_COMPARE_COMMITS;
+pub use read::{MAX_COMPARE_COMMITS, MAX_TOOL_FILE_BYTES};
 pub use repo::Repo;
