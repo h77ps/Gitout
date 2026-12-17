@@ -77,6 +77,9 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut V
     if ui.button("Checkout this commit (detached)").clicked() {
         push(Action::Checkout(c.id.clone()), ui);
     }
+    if ui.button("Compare with HEAD").clicked() {
+        push(Action::Compare(c.short_id.clone()), ui);
+    }
     if ui.button("Create branch here…").clicked() {
         push(
             Action::Dialog(Dialog::CreateBranch {

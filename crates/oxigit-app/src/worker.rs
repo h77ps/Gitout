@@ -24,6 +24,11 @@ pub enum Request {
     LoadRebaseTodo {
         base: Option<String>,
     },
+    /// Compare `other` against `base` (see `Repo::compare`).
+    LoadCompare {
+        base: String,
+        other: String,
+    },
     Run(Op),
     SetOptions(Options),
 }
@@ -49,6 +54,19 @@ pub struct DiffData {
     pub highlight: Option<Highlighted>,
 }
 
+/// A comparison with its diffs prepared for rendering.
+#[derive(Debug, Clone)]
+pub struct CompareData {
+    pub base: String,
+    pub other: String,
+    pub merge_base: Option<String>,
+    pub ahead: Vec<CommitInfo>,
+    pub behind: Vec<CommitInfo>,
+    pub ahead_count: usize,
+    pub behind_count: usize,
+    pub files: Vec<DiffData>,
+}
+
 #[derive(Debug)]
 pub enum Response {
     Snapshot(Box<RepoSnapshot>),
@@ -56,6 +74,7 @@ pub enum Response {
     Commit { info: Box<CommitInfo>, files: Vec<DiffData> },
     WorkingDiff { path: String, staged: bool, diff: Option<DiffData> },
     RebaseTodo { base: Option<String>, items: Vec<TodoItem> },
+    Compare(Box<CompareData>),
     OpStarted(String),
     Progress(String),
     OpFinished { op: Op, result: Result<String, String> },
@@ -161,6 +180,19 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                         Err(e) => send(Response::Error(e.to_string())),
                     }
                 }
+                Request::LoadCompare { base, other } => match repo.compare(&base, &other, opts.context_lines) {
+                    Ok(c) => send(Response::Compare(Box::new(CompareData {
+                        base: c.base,
+                        other: c.other,
+                        merge_base: c.merge_base,
+                        ahead: c.ahead,
+                        behind: c.behind,
+                        ahead_count: c.ahead_count,
+                        behind_count: c.behind_count,
+                        files: c.files.into_iter().map(|f| diff_data(f, &opts)).collect(),
+                    }))),
+                    Err(e) => send(Response::Error(e.to_string())),
+                },
                 Request::LoadRebaseTodo { base } => match repo.rebase_todo(base.as_deref()) {
                     Ok(items) => send(Response::RebaseTodo { base, items }),
                     Err(e) => send(Response::Error(e.to_string())),
@@ -271,6 +303,32 @@ mod tests {
         w.send(Request::LoadCommit { id: "HEAD".into() });
         let seen = wait_for(&w, |r| matches!(r, Response::Commit { .. }));
         assert!(matches!(seen.last(), Some(Response::Commit { files, .. }) if files.len() == 1));
+    }
+
+    #[test]
+    fn loads_comparison() {
+        let (d, r) = repo();
+        git(d.path(), &["checkout", "-q", "-b", "feature"]);
+        std::fs::write(d.path().join("f.rs"), "fn f() {}\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "feature work"]);
+        git(d.path(), &["checkout", "-q", "main"]);
+        let w = Worker::spawn(r, Options::default(), Arc::new(|| {}));
+        w.send(Request::LoadCompare { base: "HEAD".into(), other: "feature".into() });
+        let seen = wait_for(&w, |r| matches!(r, Response::Compare(_) | Response::Error(_)));
+        match seen.last() {
+            Some(Response::Compare(c)) => {
+                assert_eq!(c.other, "feature");
+                assert_eq!(c.ahead.len(), 1);
+                assert_eq!(c.behind_count, 0);
+                assert_eq!(c.files.len(), 1);
+                assert!(c.files[0].highlight.is_some(), "rust is highlighted");
+            }
+            other => panic!("{other:?}"),
+        }
+        w.send(Request::LoadCompare { base: "HEAD".into(), other: "nope".into() });
+        let seen = wait_for(&w, |r| matches!(r, Response::Compare(_) | Response::Error(_)));
+        assert!(matches!(seen.last(), Some(Response::Error(_))));
     }
 
     #[test]

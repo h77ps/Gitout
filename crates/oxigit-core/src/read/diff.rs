@@ -7,7 +7,7 @@ use crate::repo::Repo;
 /// Files with more diff lines than this are truncated.
 pub const MAX_DIFF_LINES: usize = 50_000;
 
-fn opts(path: Option<&str>, context: u32) -> DiffOptions {
+pub(crate) fn opts(path: Option<&str>, context: u32) -> DiffOptions {
     let mut o = DiffOptions::new();
     o.context_lines(context).include_typechange(true);
     if let Some(p) = path {

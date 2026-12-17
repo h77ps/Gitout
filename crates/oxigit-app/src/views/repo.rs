@@ -8,7 +8,7 @@ use crate::dialogs::{Dialog, WorktreeMode};
 use crate::settings::Settings;
 use crate::tab::{Action, RepoTab, View};
 use crate::theme;
-use crate::views::{changes, history, sidebar};
+use crate::views::{changes, compare, history, sidebar};
 
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -29,6 +29,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings) -> Vec<Action> 
     egui::CentralPanel::no_frame().show(ui, |ui| match tab.view {
         View::Changes => changes::show(ui, tab, settings, &mut actions),
         View::History => history::show(ui, tab, settings, &mut actions),
+        View::Compare => compare::show(ui, &mut tab.compare, settings, &mut actions),
     });
     actions
 }

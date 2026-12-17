@@ -11,12 +11,13 @@ use crate::dialogs::Dialog;
 use crate::settings::Settings;
 use crate::views::rebase::RebaseEditor;
 use crate::watcher::RepoWatcher;
-use crate::worker::{DiffData, Request, Response, Worker};
+use crate::worker::{CompareData, DiffData, Request, Response, Worker};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Changes,
     History,
+    Compare,
 }
 
 /// Something a view asked for; processed after drawing.
@@ -32,6 +33,10 @@ pub enum Action {
         staged: bool,
     },
     ShowView(View),
+    /// Compare a ref with HEAD.
+    Compare(String),
+    /// Close the comparison and return to history.
+    CloseCompare,
     StartInteractiveRebase {
         base: Option<String>,
     },
@@ -76,6 +81,33 @@ pub struct CommitDetail {
     pub selected_file: usize,
 }
 
+/// The comparison shown in [`View::Compare`].
+pub struct CompareState {
+    /// The ref being compared with HEAD.
+    pub other: String,
+    /// `None` while loading.
+    pub data: Option<CompareData>,
+    pub selected_file: usize,
+}
+
+impl CompareState {
+    pub fn new(other: String) -> Self {
+        CompareState { other, data: None, selected_file: 0 }
+    }
+
+    /// Takes a result if it is for this comparison, keeping the selected
+    /// file selected when it is still in the list.
+    pub fn accept(&mut self, d: CompareData) -> bool {
+        if d.other != self.other {
+            return false;
+        }
+        let prev = self.data.as_ref().and_then(|old| old.files.get(self.selected_file)).map(|f| f.diff.path.clone());
+        self.selected_file = prev.and_then(|p| d.files.iter().position(|f| f.diff.path == p)).unwrap_or(0);
+        self.data = Some(d);
+        true
+    }
+}
+
 pub struct SelectedChange {
     pub path: String,
     pub staged: bool,
@@ -95,6 +127,7 @@ pub struct RepoTab {
 
     pub selected_commit: Option<String>,
     pub commit_detail: Option<CommitDetail>,
+    pub compare: Option<CompareState>,
     pub scroll_to_selected: bool,
     pub history_filter: String,
 
@@ -143,6 +176,7 @@ impl RepoTab {
             view: View::Changes,
             selected_commit: None,
             commit_detail: None,
+            compare: None,
             scroll_to_selected: false,
             history_filter: String::new(),
             selected_change: None,
@@ -194,6 +228,13 @@ impl RepoTab {
                     self.commit_detail = None;
                 }
                 self.log = Some(*l);
+                // A refresh may have moved HEAD or the compared ref.
+                self.reload_compare();
+            }
+            Response::Compare(d) => {
+                if let Some(c) = self.compare.as_mut() {
+                    c.accept(*d);
+                }
             }
             Response::Commit { info, files } => {
                 if self.selected_commit.as_deref() == Some(info.id.as_str()) {
@@ -246,6 +287,12 @@ impl RepoTab {
                 }
             }
             Response::Error(e) => self.toasts.push(Toast::error(e)),
+        }
+    }
+
+    fn reload_compare(&self) {
+        if let Some(c) = &self.compare {
+            self.send(Request::LoadCompare { base: "HEAD".into(), other: c.other.clone() });
         }
     }
 
@@ -309,6 +356,17 @@ impl RepoTab {
                     self.send(Request::LoadWorkingDiff { path, staged });
                 }
                 Action::ShowView(v) => self.view = v,
+                Action::Compare(other) => {
+                    self.compare = Some(CompareState::new(other));
+                    self.view = View::Compare;
+                    self.reload_compare();
+                }
+                Action::CloseCompare => {
+                    self.compare = None;
+                    if self.view == View::Compare {
+                        self.view = View::History;
+                    }
+                }
                 Action::StartInteractiveRebase { base } => self.send(Request::LoadRebaseTodo { base }),
                 Action::Copy(text) => {
                     ctx.copy_text(text);
@@ -352,6 +410,50 @@ pub fn clean_error(e: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cmp_data(other: &str, paths: &[&str]) -> CompareData {
+        let file = |p: &str| DiffData {
+            diff: oxigit_core::model::FileDiff {
+                path: p.into(),
+                old_path: None,
+                kind: oxigit_core::model::ChangeKind::Modified,
+                binary: false,
+                hunks: vec![],
+                truncated: false,
+            },
+            highlight: None,
+        };
+        CompareData {
+            base: "HEAD".into(),
+            other: other.into(),
+            merge_base: None,
+            ahead: vec![],
+            behind: vec![],
+            ahead_count: 0,
+            behind_count: 0,
+            files: paths.iter().map(|p| file(p)).collect(),
+        }
+    }
+
+    #[test]
+    fn compare_state_ignores_results_for_another_target() {
+        let mut c = CompareState::new("feature".into());
+        assert!(!c.accept(cmp_data("other", &["a"])));
+        assert!(c.data.is_none());
+        assert!(c.accept(cmp_data("feature", &["a"])));
+        assert_eq!(c.data.as_ref().unwrap().files.len(), 1);
+    }
+
+    #[test]
+    fn compare_state_keeps_selected_file_across_reloads() {
+        let mut c = CompareState::new("feature".into());
+        c.accept(cmp_data("feature", &["a", "b", "c"]));
+        c.selected_file = 2; // "c"
+        c.accept(cmp_data("feature", &["b", "c"]));
+        assert_eq!(c.selected_file, 1, "still on \"c\"");
+        c.accept(cmp_data("feature", &["x"]));
+        assert_eq!(c.selected_file, 0, "file gone: back to the first");
+    }
 
     #[test]
     fn clean_error_strips_hints_and_blank_lines() {

@@ -1,9 +1,11 @@
+mod compare;
 mod diff;
 mod log;
 mod refs;
 mod status;
 mod worktree;
 
+pub use compare::MAX_COMPARE_COMMITS;
 pub(crate) use log::commit_info_from;
 
 /// Lossy UTF-8 conversion for names and messages from libgit2.

@@ -67,6 +67,23 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     {
         actions.push(Action::ShowView(View::History));
     }
+    if let Some(c) = &tab.compare {
+        let r = ui.horizontal(|ui| {
+            let r = ui.add(
+                egui::Button::selectable(tab.view == View::Compare, format!("⇄ {}", c.other))
+                    .truncate()
+                    .min_size(egui::vec2(ui.available_width() - 28.0, 0.0)),
+            );
+            let close = ui.small_button("✖").on_hover_text("Close comparison").clicked();
+            (r.clicked(), close)
+        });
+        let (open, close) = r.inner;
+        if close {
+            actions.push(Action::CloseCompare);
+        } else if open {
+            actions.push(Action::ShowView(View::Compare));
+        }
+    }
     ui.separator();
     ui.add(egui::TextEdit::singleline(&mut tab.sidebar_filter).hint_text("Filter…").desired_width(f32::INFINITY));
     ui.add_space(4.0);
@@ -151,6 +168,9 @@ fn branch_menu(ui: &mut Ui, b: &BranchInfo, current: &str, snap: &RepoSnapshot, 
         }
         if ui.button(format!("Interactive rebase {current} onto {}…", b.name)).clicked() {
             push(Action::StartInteractiveRebase { base: Some(b.name.clone()) }, ui);
+        }
+        if ui.button("Compare with HEAD").clicked() {
+            push(Action::Compare(b.name.clone()), ui);
         }
         ui.separator();
     }
@@ -280,6 +300,10 @@ fn remotes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Act
                                 actions.push(Action::Dialog(Dialog::Rebase { onto: b.name.clone(), autostash: true }));
                                 ui.close();
                             }
+                            if ui.button("Compare with HEAD").clicked() {
+                                actions.push(Action::Compare(b.name.clone()));
+                                ui.close();
+                            }
                             if ui.button("New branch from here…").clicked() {
                                 actions.push(new_branch_dialog(Some(b.name.clone()), b.name.clone()));
                                 ui.close();
@@ -334,6 +358,10 @@ fn tags(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action
                 }
                 if ui.button("New branch from tag…").clicked() {
                     actions.push(new_branch_dialog(Some(t.name.clone()), t.name.clone()));
+                    ui.close();
+                }
+                if ui.button("Compare with HEAD").clicked() {
+                    actions.push(Action::Compare(t.name.clone()));
                     ui.close();
                 }
                 for r in &snap.remotes {

@@ -19,7 +19,6 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    runs: unset `WAYLAND_DISPLAY` so the app runs on XWayland, and set `XDG_DATA_HOME`/`XDG_CONFIG_HOME` to a
    scratch dir so your real settings and recent repos stay untouched.)
 2. **Close the feature gaps below**, roughly in this order:
-   - Compare branch/commit with HEAD (in the branch context menu)
    - Cherry-pick a range or multi-selection (core `Op::CherryPick` already takes a `Vec`; the history view sends one commit)
    - Drag to reorder in the interactive rebase editor (it has up/down buttons now)
    - External diff/merge tool settings (merge tool currently relies on git's `merge.tool` config)
@@ -105,7 +104,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Branches: create from any commit, checkout, rename, delete (force with confirm), set upstream
 - [x] Checkout with a dirty tree: prompts to stash or carry changes, or cancel
 - [x] Checkout remote branch as a tracking branch
-- [ ] Compare branch with HEAD
+- [x] Compare with HEAD: from the context menu on branches, remote branches, tags and commits. Shows commits ahead/behind and a three-dot diff (`Repo::compare`, Compare view). Not yet clicked through in the running app.
 - [x] Fetch (all/prune), pull (merge or rebase), push (set upstream, `--force-with-lease`), delete remote branch
 - [x] Askpass helper for HTTPS/SSH credentials
 - [x] Remotes: add/remove/rename
@@ -137,12 +136,12 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [ ] Release builds per OS (cargo-dist or CI artifacts)
 
 ## Verification
-- [x] **Core integration tests** (`crates/oxigit-core/tests/`, 66 tests): hunk/line staging, ff vs no-ff vs
+- [x] **Core integration tests** (`crates/oxigit-core/tests/`, 72 tests): hunk/line staging, ff vs no-ff vs
   squash merge, conflict resolve/continue/abort, rebase incl. conflicts/skip/autostash, interactive rebase
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
-  trip, tags, worktree add/remove/prune, push/fetch/force-with-lease against a local bare remote.
+  trip, tags, worktree add/remove/prune, compare (ahead/behind, three-dot diff, unrelated histories), push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
-- [x] **App unit tests** (35): dialogs, rebase editor, worker, watcher, highlighting, utilities.
+- [x] **App unit tests** (39): dialogs, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
 - [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.

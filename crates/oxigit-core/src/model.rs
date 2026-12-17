@@ -215,6 +215,25 @@ pub struct Hunk {
     pub lines: Vec<DiffLine>,
 }
 
+/// How `other` relates to `base` (see [`crate::Repo::compare`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparison {
+    pub base: String,
+    pub other: String,
+    /// `None` when the histories are unrelated.
+    pub merge_base: Option<String>,
+    /// Commits in `other` but not in `base`, newest first (capped at [`crate::MAX_COMPARE_COMMITS`]).
+    pub ahead: Vec<CommitInfo>,
+    /// Commits in `base` but not in `other`, newest first (capped likewise).
+    pub behind: Vec<CommitInfo>,
+    /// Uncapped counts.
+    pub ahead_count: usize,
+    pub behind_count: usize,
+    /// What `other` changes since the merge base (three-dot diff), or the
+    /// plain tree diff `base`→`other` for unrelated histories.
+    pub files: Vec<FileDiff>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDiff {
     /// New path (or old path for deletions).

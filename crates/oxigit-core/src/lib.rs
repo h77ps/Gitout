@@ -14,4 +14,5 @@ pub use cli::{CommandRecord, GitCli, Logger, git_version};
 pub use error::{Error, Result};
 pub use git2;
 pub use ops::Op;
+pub use read::MAX_COMPARE_COMMITS;
 pub use repo::Repo;
