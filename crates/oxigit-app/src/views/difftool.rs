@@ -34,7 +34,7 @@ pub fn show(ui: &mut Ui, state: &mut Option<DiffToolState>, actions: &mut Vec<Ac
             ui.vertical_centered(|ui| {
                 ui.colored_label(theme::ERROR, format!("{}  {e}", icon::WARNING));
                 ui.add_space(8.0);
-                if ui.button("Open in external diff tool").clicked() {
+                if st.external && ui.button("Open in external diff tool").clicked() {
                     actions.push(Action::ExternalDiffTool { target: st.target.clone(), path: st.path.clone() });
                 }
             });
@@ -144,10 +144,11 @@ fn toolbar(ui: &mut Ui, st: &mut DiffToolState, actions: &mut Vec<Action>) {
             actions.push(Action::ReloadDiffTool);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add(theme::tool_button(icon::ARROW_SQUARE_OUT, "External tool"))
-                .on_hover_text("Open this file in the external diff tool set in Settings or git config")
-                .clicked()
+            if st.external
+                && ui
+                    .add(theme::tool_button(icon::ARROW_SQUARE_OUT, "External tool"))
+                    .on_hover_text("Open this file in the external diff tool set in Settings or git config")
+                    .clicked()
             {
                 actions.push(Action::ExternalDiffTool { target: st.target.clone(), path: st.path.clone() });
             }

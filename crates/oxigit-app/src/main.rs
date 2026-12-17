@@ -8,6 +8,7 @@ mod file_tree;
 mod highlight;
 mod merge_state;
 mod settings;
+mod standalone;
 mod tab;
 mod theme;
 mod util;
@@ -25,6 +26,15 @@ fn main() -> eframe::Result {
     }
     if let Some(code) = askpass::run_if_requested(&args) {
         std::process::exit(code);
+    }
+    // `git difftool` / `git mergetool` with Oxigit registered as the tool
+    match standalone::parse(&args) {
+        Some(Ok(tool)) => std::process::exit(standalone::run(tool)),
+        Some(Err(usage)) => {
+            eprintln!("{usage}");
+            std::process::exit(2);
+        }
+        None => {}
     }
     let open: Vec<PathBuf> = args.iter().skip(1).filter(|a| !a.starts_with('-')).map(PathBuf::from).collect();
 

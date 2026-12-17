@@ -2,6 +2,7 @@
 
 pub mod cli;
 pub mod error;
+pub mod gittools;
 pub mod graph;
 pub mod helper;
 pub mod merge;

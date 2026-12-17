@@ -27,6 +27,7 @@ pub fn show(ui: &mut Ui, state: &mut Option<MergeToolState>, actions: &mut Vec<A
         return;
     };
     let path = st.path.clone();
+    let external = st.external;
     let tool = match &mut st.tool {
         None => {
             ui.centered_and_justified(|ui| ui.spinner());
@@ -42,7 +43,7 @@ pub fn show(ui: &mut Ui, state: &mut Option<MergeToolState>, actions: &mut Vec<A
                     if ui.button("Back").clicked() {
                         actions.push(Action::CloseMergeTool);
                     }
-                    if ui.button("Open in external merge tool").clicked() {
+                    if external && ui.button("Open in external merge tool").clicked() {
                         actions.push(Action::ExternalMergeTool(path.clone()));
                     }
                 });
@@ -52,7 +53,9 @@ pub fn show(ui: &mut Ui, state: &mut Option<MergeToolState>, actions: &mut Vec<A
         Some(Ok(t)) => t,
     };
     shortcuts(ui, tool, &path, actions);
-    egui::Panel::top("merge_bar").frame(theme::toolbar_frame(ui)).show(ui, |ui| toolbar(ui, tool, &path, actions));
+    egui::Panel::top("merge_bar")
+        .frame(theme::toolbar_frame(ui))
+        .show(ui, |ui| toolbar(ui, tool, &path, external, actions));
     dialogs(ui, tool, &path, actions);
     body(ui, tool, &path);
 }
@@ -122,7 +125,7 @@ fn shortcuts(ui: &mut Ui, tool: &mut MergeTool, path: &str, actions: &mut Vec<Ac
     let _ = t;
 }
 
-fn toolbar(ui: &mut Ui, tool: &mut MergeTool, path: &str, actions: &mut Vec<Action>) {
+fn toolbar(ui: &mut Ui, tool: &mut MergeTool, path: &str, external: bool, actions: &mut Vec<Action>) {
     let t = now(ui);
     ui.horizontal(|ui| {
         // the save buttons go on the right first, so the rest only gets the space left over
@@ -137,10 +140,11 @@ fn toolbar(ui: &mut Ui, tool: &mut MergeTool, path: &str, actions: &mut Vec<Acti
             {
                 save(tool, path, false, actions);
             }
-            if ui
-                .add(theme::tool_button(icon::ARROW_SQUARE_OUT, ""))
-                .on_hover_text("Open in the external merge tool")
-                .clicked()
+            if external
+                && ui
+                    .add(theme::tool_button(icon::ARROW_SQUARE_OUT, ""))
+                    .on_hover_text("Open in the external merge tool")
+                    .clicked()
             {
                 actions.push(Action::ExternalMergeTool(path.to_string()));
             }
@@ -636,7 +640,7 @@ mod tests {
         let base = "1\n2\n3\n4\n5\n";
         let (ours, theirs) = ("1\nA\n3\n4\nX\n", "1\nB\n3\n4\n5\n");
         let lines = |t: &str| t.lines().map(String::from).collect::<Vec<_>>();
-        let mut st = MergeToolState { path: "f.txt".into(), tool: None, back: View::Changes };
+        let mut st = MergeToolState::new("f.txt".into(), View::Changes);
         st.accept(Ok(Box::new(MergeToolData {
             merge: Merge3::new(base, ours, theirs),
             ours_label: "main".into(),
@@ -675,10 +679,12 @@ mod tests {
     #[test]
     fn renders_loading_error_and_loaded_states() {
         let ctx = egui::Context::default();
-        let mut loading = Some(MergeToolState { path: "f".into(), tool: None, back: View::Changes });
+        let mut loading = Some(MergeToolState::new("f".into(), View::Changes));
         assert!(frame(&ctx, &mut loading, vec![]).is_empty());
-        let mut failed =
-            Some(MergeToolState { path: "f".into(), tool: Some(Err("deleted".into())), back: View::Changes });
+        let mut failed = Some(MergeToolState {
+            tool: Some(Err("deleted".into())),
+            ..MergeToolState::new("f".into(), View::Changes)
+        });
         assert!(frame(&ctx, &mut failed, vec![]).is_empty());
         let mut st = loaded();
         for _ in 0..3 {

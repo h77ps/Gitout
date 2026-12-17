@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, unbounded};
 use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui};
 use egui_phosphor::regular as icon;
+use oxigit_core::gittools;
 
 use crate::dialogs::{self, DialogOutcome};
 use crate::settings::Settings;
@@ -14,11 +15,20 @@ use crate::theme;
 use crate::views::{self, rebase::EditorOutcome};
 use crate::worker::Request;
 
-const SETTINGS_KEY: &str = "oxigit_settings";
+pub const SETTINGS_KEY: &str = "oxigit_settings";
 
 enum GlobalDialog {
-    Clone { url: String, dest: String },
-    Init { path: String },
+    Clone {
+        url: String,
+        dest: String,
+    },
+    Init {
+        path: String,
+    },
+    /// Registering Oxigit as git's difftool and mergetool, shown before anything runs.
+    RegisterTools {
+        make_default: bool,
+    },
 }
 
 enum CloneMsg {
@@ -331,6 +341,7 @@ impl OxigitApp {
         let mut open: Option<PathBuf> = None;
         let mut start_clone: Option<(String, PathBuf)> = None;
         let mut error: Option<String> = None;
+        let mut done: Option<String> = None;
         let cloning = self.clone_job.is_some();
         let resp = egui::Modal::new(egui::Id::unique("global_dialog")).show(ctx, |ui| {
             ui.set_width(480.0);
@@ -371,6 +382,51 @@ impl OxigitApp {
                             close = true;
                         }
                     });
+                }
+                GlobalDialog::RegisterTools { make_default } => {
+                    ui.heading("Use Oxigit as git's diff and merge tool");
+                    ui.label(
+                        "This adds Oxigit to your global git configuration, so `git difftool --tool=oxigit` \
+                         and `git mergetool --tool=oxigit` open Oxigit's own tools. The merge tool tells git the \
+                         file is resolved only after \"Save and mark resolved\".",
+                    );
+                    ui.checkbox(make_default, "Also make it the default (plain `git difftool` / `git mergetool`)");
+                    match std::env::current_exe() {
+                        Ok(exe) => {
+                            ui.add_space(4.0);
+                            ui.label("These commands will run:");
+                            let text = gittools::register_args(&exe, *make_default)
+                                .iter()
+                                .map(|a| shell_words(a))
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            egui::Frame::new()
+                                .fill(ui.visuals().extreme_bg_color)
+                                .inner_margin(8)
+                                .corner_radius(4)
+                                .show(ui, |ui| {
+                                    ui.add(egui::Label::new(RichText::new(text).monospace().size(11.5)).wrap());
+                                });
+                            ui.horizontal(|ui| {
+                                if ui.add(theme::primary_button(ui, "Register")).clicked() {
+                                    let cli = oxigit_core::GitCli::new(std::env::temp_dir());
+                                    match gittools::register(&cli, &exe, *make_default) {
+                                        Ok(()) => {
+                                            done = Some("Oxigit is now git's diff and merge tool".to_string());
+                                            close = true;
+                                        }
+                                        Err(e) => error = Some(e.to_string()),
+                                    }
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    close = true;
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            ui.colored_label(theme::ERROR, format!("Cannot find Oxigit's own program: {e}"));
+                        }
+                    }
                 }
                 GlobalDialog::Init { path } => {
                     ui.heading("Create new repository");
@@ -420,6 +476,9 @@ impl OxigitApp {
         }
         if let Some(e) = error {
             self.toast(Toast::error(e));
+        }
+        if let Some(d) = done {
+            self.toast(Toast::success(d));
         }
         if close {
             self.global = None;
@@ -513,6 +572,15 @@ impl OxigitApp {
                 .on_hover_text(
                     "A git mergetool name, e.g. meld, kdiff3, vscode, bc. Leave empty to use git's merge.tool.",
                 );
+                ui.end_row();
+                ui.label("Git from a terminal");
+                if ui
+                    .button("Use Oxigit as git's diff and merge tool…")
+                    .on_hover_text("Lets `git difftool` and `git mergetool` open Oxigit's own tools")
+                    .clicked()
+                {
+                    self.global = Some(GlobalDialog::RegisterTools { make_default: true });
+                }
                 ui.end_row();
             });
         });
@@ -765,8 +833,29 @@ impl eframe::App for OxigitApp {
     }
 }
 
+/// A command line for display, quoting words the way a POSIX shell would need them.
+fn shell_words(args: &[String]) -> String {
+    let quote = |a: &String| {
+        if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@".contains(c)) {
+            a.clone()
+        } else {
+            format!("'{}'", a.replace('\'', "'\\''"))
+        }
+    };
+    std::iter::once("git".to_string()).chain(args.iter().map(quote)).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shell_words_quotes_what_needs_it() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            super::shell_words(&a(&["config", "--global", "merge.tool", "oxigit"])),
+            "git config --global merge.tool oxigit"
+        );
+        assert_eq!(super::shell_words(&a(&["x", "a \"$B\"", "it's"])), "git x 'a \"$B\"' 'it'\\''s'");
+    }
     use super::{repo_name_from_url, third_party};
 
     #[test]

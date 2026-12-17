@@ -133,9 +133,15 @@ pub struct MergeToolState {
     /// `None` while loading.
     pub tool: Option<Result<MergeTool, String>>,
     pub back: View,
+    /// Offer the external merge tool (not when Oxigit is itself git's merge tool).
+    pub external: bool,
 }
 
 impl MergeToolState {
+    pub fn new(path: String, back: View) -> Self {
+        MergeToolState { path, tool: None, back, external: true }
+    }
+
     pub fn accept(&mut self, data: Result<Box<MergeToolData>, String>) {
         self.tool = Some(data.map(|data| {
             let state = MergeState::new(data.merge.clone());
@@ -171,6 +177,8 @@ pub struct DiffToolState {
     pub h_offset: f32,
     /// The view to return to on close.
     pub back: View,
+    /// Offer the external diff tool (not when Oxigit is itself git's diff tool).
+    pub external: bool,
 }
 
 impl DiffToolState {
@@ -185,6 +193,7 @@ impl DiffToolState {
             top_row: 0,
             h_offset: 0.0,
             back,
+            external: true,
         }
     }
 
@@ -549,7 +558,7 @@ impl RepoTab {
                         v => v,
                     };
                     self.send(Request::LoadConflict { path: path.clone() });
-                    self.merge_tool = Some(MergeToolState { path, tool: None, back });
+                    self.merge_tool = Some(MergeToolState::new(path, back));
                     self.view = View::Merge;
                 }
                 Action::CloseMergeTool => {

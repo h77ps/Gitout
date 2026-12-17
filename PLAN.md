@@ -20,7 +20,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    scratch dir so your real settings and recent repos stay untouched.)
 2. **Click through the features added since the last pass**, all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially).
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog.
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0, v0.2.0 and v0.3.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
    `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
@@ -182,7 +182,15 @@ tab. External tools stay available from context menus.
   Asks before closing with unsaved changes. Opened by double-click or "Resolve…" in the Conflicts list, and from
   the conflict banner; "Open in external merge tool" stays in the menu. Seen in screenshots (dark and light,
   before and after applying); render and keyboard tests; not yet clicked or typed into by hand.
-- [ ] `oxigit --difftool` / `--mergetool` for use from git, and a Settings button that registers them.
+- [x] Git's own tools (`standalone.rs`, `oxigit_core::gittools`): `oxigit --difftool LOCAL REMOTE [PATH]` and
+  `oxigit --mergetool BASE LOCAL REMOTE MERGED` open a window with just that tool (theme and zoom from
+  Settings; no external-tool buttons). The merge tool writes MERGED and exits 0 only after "Save and mark
+  resolved", otherwise 1 (`trustExitCode`). Inside a repo the columns get branch names. Settings → "Use Oxigit
+  as git's diff and merge tool…" shows the `git config --global` commands, then runs them (optionally also
+  setting `diff.tool` / `merge.tool`). Integration tests run real `git difftool` / `git mergetool` through the
+  registered command. Checked in the running app with a scratch global config: `git mergetool --tool=oxigit`
+  opened the merge window on the conflicted file, and closing it without resolving left the file conflicted;
+  `git difftool --tool=oxigit` opened the diff window.
 
 ## Verification
 - [x] **Core integration tests** (`crates/oxigit-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs
