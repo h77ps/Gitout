@@ -1,0 +1,144 @@
+# Oxigit: a cross-platform native Git client in Rust
+
+> **Progress tracking:** this file is the source of truth. Read it at the start of every session, and update the
+> checklists and "Next up" in every commit that changes what is done.
+>
+> Last verified against the code: 2026-12-17 (commit after `de4900f`). Items are checked only where the code
+> implements them. `~` marks something partly done, with a note saying what is missing.
+
+## Next up / in progress
+
+1. **Push to a remote and get CI green on all three OSes.** There is no git remote yet, so the
+   ubuntu/windows/macos matrix in `.github/workflows/ci.yml` has never run. fmt, clippy `-D warnings` and tests
+   pass locally on Linux.
+2. **Manual end-to-end pass** (see Verification): `cargo run -p oxigit` on a real repo. This has not been done
+   since the app first compiled.
+3. **Close the feature gaps below**, roughly in this order:
+   - Compare branch/commit with HEAD (in the branch context menu)
+   - Cherry-pick a range or multi-selection (core `Op::CherryPick` already takes a `Vec`; the history view sends one commit)
+   - Drag to reorder in the interactive rebase editor (it has up/down buttons now)
+   - External diff/merge tool settings (merge tool currently relies on git's `merge.tool` config)
+   - Error details dialog (errors only show as toasts, kept for 12s)
+4. **Packaging:** release builds per OS (cargo-dist or CI artifacts).
+
+## Context
+The goal is a native desktop Git client for Windows, Linux and macOS. It should cover a developer's everyday
+workflow: branches, commits, working changes and worktrees, plus merge, rebase, reset, stash, cherry-pick,
+revert, tags and remotes.
+
+Decisions made:
+- **UI: egui/eframe.** It is the easiest to work with, mature, and builds one native binary per OS without a webview.
+- **Git backend: hybrid.** `git2` (libgit2, vendored) handles fast reads. The system `git` CLI handles every write,
+  so hooks, config, credential helpers and GPG signing behave exactly as they do in the terminal. Git must be
+  installed. The app checks for it at startup and shows a clear error if it is missing.
+
+Toolchain: Rust 1.99, git 2.56. egui/eframe 0.38.
+
+## Architecture
+A Cargo workspace with a strict split between UI and git logic:
+
+```
+oxigit/
+  crates/
+    oxigit-core/       # no UI deps; unit + integration tested (tests/ builds throwaway repos)
+      src/repo.rs      # Repo handle: open/discover, git2::Repository + workdir, CLI env
+      src/cli.rs       # GitCli: runs `git`, captures output, streams progress, command log
+      src/model.rs     # plain data: CommitInfo, BranchInfo, FileStatus, diffs, RepoState, TodoItem…
+      src/read/        # git2 queries: log, status, diff, refs, worktree
+      src/ops/         # Op enum, all CLI mutations; rebase.rs builds todo files
+      src/graph.rs     # commit-graph lane assignment
+      src/patch.rs     # hunk/line patch generation for partial staging
+      src/helper.rs    # --sequence-editor helper mode
+    oxigit-app/        # eframe binary (package name `oxigit`)
+      src/main.rs      # dispatches helper modes (--sequence-editor, --askpass), then the window
+      src/app.rs       # top-level app, tabs, global dialogs (open/clone/init), settings window, toasts
+      src/tab.rs       # per-repo tab state; Action enum handled once per frame
+      src/worker.rs    # background thread per repo: Request in, Response out
+      src/watcher.rs   # notify-debouncer-mini watcher, sends a refresh when relevant files change
+      src/views/       # sidebar, history, changes, diff, rebase editor, repo (toolbar, banner, command log)
+      src/dialogs.rs, askpass.rs, settings.rs, theme.rs, highlight.rs, util.rs
+```
+
+How it differs from the original plan: reword and custom squash messages are applied by `exec` lines in the todo
+list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Views were combined into fewer files.
+
+### Design points
+- **Threading:** each repo tab owns a worker thread. The UI sends requests and drains responses every frame,
+  calling `request_repaint` when results arrive. Long operations stream progress lines into the command log.
+- **One executable, several modes:** git gets `GIT_SEQUENCE_EDITOR="<oxigit-exe> --sequence-editor"`, and
+  `--askpass` opens a small password prompt for credentials.
+- **Repo state awareness:** while a merge, rebase, cherry-pick or revert is in progress, a banner shows
+  Continue / Skip / Abort and the conflicted files.
+- **Refreshing:** the watcher ignores `.git/objects` noise and gitignored paths, so external `git` commands show up live.
+
+## Implementation phases
+
+### Phase 1: Skeleton
+- [x] Workspace, `.gitignore`, `rustfmt.toml`
+- [x] `GitCli` with env control and typed errors
+- [x] `Repo::open` / discover
+- [x] Worker thread and request/response loop
+- [x] eframe window, open-repo dialog, tabs
+- [x] Settings persistence (open tabs, recent repos, theme, zoom, diff context…)
+- [x] Git presence/version check at startup
+- [x] GitHub Actions CI matrix (ubuntu/windows/macos: fmt, clippy `-D warnings`, test). The workflow exists but has **never run** because there is no remote.
+
+### Phase 2: Read views
+- [x] Status (staged/unstaged/untracked/conflicted)
+- [x] Diff model and diff viewer
+- [x] Log with graph lanes (unit tests: linear, branch/merge, octopus)
+- [x] Refs: local branches with ahead/behind, remotes, remote branches, tags
+- [x] Stashes and worktrees listed in the sidebar
+- [x] Sidebar with filter box
+- [x] History view: graph, ref badges, search (message/author/SHA), commit detail with per-file diff, copy SHA
+- [x] Paged log loading ("Load more")
+
+### Phase 3: Core writes
+- [x] Stage/unstage/discard per file
+- [x] Stage/unstage per hunk and per line (generated patches through `git apply --cached`)
+- [x] Commit, amend, sign-off (signing follows git config)
+- [x] Branches: create from any commit, checkout, rename, delete (force with confirm), set upstream
+- [x] Checkout with a dirty tree: prompts to stash or carry changes, or cancel
+- [x] Checkout remote branch as a tracking branch
+- [ ] Compare branch with HEAD
+- [x] Fetch (all/prune), pull (merge or rebase), push (set upstream, `--force-with-lease`), delete remote branch
+- [x] Askpass helper for HTTPS/SSH credentials
+- [x] Remotes: add/remove/rename
+- [x] Stash: push (message, untracked, keep index), apply, pop, drop, show diff (selecting a stash opens it in history)
+- [x] Tags: lightweight/annotated create, delete, push
+- [x] Reset soft/mixed/hard (hard needs confirmation)
+- [x] Revert (including merge commits)
+- [~] Cherry-pick: works for single commits. Core supports a range, but the UI has no multi-select.
+- [x] Checkout a file at a revision
+
+### Phase 4: Advanced workflows
+- [x] Merge: ff / no-ff / ff-only / squash
+- [x] Conflict UI: ours / theirs / external mergetool / mark resolved; continue / abort
+- [x] Rebase onto a branch or commit, with autostash
+- [~] Interactive rebase editor: actions per line, reword/squash messages, validation. Reordering uses up/down buttons, not drag.
+- [x] Edit stops, continue / skip / abort
+- [x] In-progress banner (merge/rebase/cherry-pick/revert)
+- [x] Worktrees: list (branch/lock/prunable), add (new branch, existing, detached), remove (force), lock/unlock, prune, open in a new tab
+- [x] File watcher with live refresh
+- [x] Syntax highlighting in diffs (syntect, can be turned off)
+- [x] Command log panel showing every git invocation, its output and streamed progress
+
+### Phase 5: Polish and packaging
+- [x] Keyboard shortcuts: open (Cmd/Ctrl+O), close tab (W), refresh (F5, R), Changes/History views (1/2), next tab (Ctrl+Tab), commit (Cmd/Ctrl+Enter)
+- [x] Dark/light theme, zoom
+- [~] Settings: theme, zoom, diff context, log page size, highlighting, pull mode, fetch prune. **No external diff/merge tool settings.**
+- [~] Error reporting: toasts, with errors kept for 12s and the full output in the command log. **No error details dialog.**
+- [x] Large-repo safeguards: paged log, diffs capped at 50,000 lines with a warning
+- [ ] Release builds per OS (cargo-dist or CI artifacts)
+
+## Verification
+- [x] **Core integration tests** (`crates/oxigit-core/tests/`, 66 tests): hunk/line staging, ff vs no-ff vs
+  squash merge, conflict resolve/continue/abort, rebase incl. conflicts/skip/autostash, interactive rebase
+  (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
+  trip, tags, worktree add/remove/prune, push/fetch/force-with-lease against a local bare remote.
+- [x] **Graph unit tests:** linear, branch/merge, octopus.
+- [x] **App unit tests** (35): dialogs, rebase editor, worker, watcher, highlighting, utilities.
+- [ ] **Manual end-to-end** with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
+  interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
+  confirm the UI refreshes on its own.
+- [ ] **CI green** on the 3-OS matrix (needs a remote).
