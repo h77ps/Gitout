@@ -1,3 +1,37 @@
-fn main() {
-    println!("Hello, world!");
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod askpass;
+mod dialogs;
+mod highlight;
+mod settings;
+mod tab;
+mod theme;
+mod util;
+mod views;
+mod watcher;
+mod worker;
+
+use std::path::PathBuf;
+
+fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().collect();
+    // Helper modes invoked by git itself.
+    if let Some(code) = oxigit_core::helper::run_helper(&args) {
+        std::process::exit(code);
+    }
+    if let Some(code) = askpass::run_if_requested(&args) {
+        std::process::exit(code);
+    }
+    let open: Vec<PathBuf> = args.iter().skip(1).filter(|a| !a.starts_with('-')).map(PathBuf::from).collect();
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Oxigit")
+            .with_app_id("oxigit")
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([800.0, 500.0]),
+        ..Default::default()
+    };
+    eframe::run_native("Oxigit", options, Box::new(move |cc| Ok(Box::new(app::OxigitApp::new(cc, open)))))
 }

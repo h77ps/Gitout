@@ -1,0 +1,279 @@
+//! Background thread per repository: the UI sends [`Request`]s and drains
+//! [`Response`]s each frame, so git never blocks rendering.
+
+use std::sync::Arc;
+use std::thread;
+
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use oxigit_core::model::{CommitInfo, FileDiff, LogData, RepoSnapshot, TodoItem};
+use oxigit_core::{CommandRecord, Op, Repo};
+
+use crate::highlight::{self, Highlighted};
+
+#[derive(Debug, Clone)]
+pub enum Request {
+    /// Reload snapshot and history.
+    Refresh,
+    LoadCommit { id: String },
+    LoadWorkingDiff { path: String, staged: bool },
+    LoadRebaseTodo { base: Option<String> },
+    Run(Op),
+    SetOptions(Options),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Options {
+    pub log_limit: usize,
+    pub context_lines: u32,
+    pub dark: bool,
+    pub highlight: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { log_limit: 5000, context_lines: 3, dark: true, highlight: true }
+    }
+}
+
+/// A diff with optional syntax highlighting, ready to render.
+#[derive(Debug, Clone)]
+pub struct DiffData {
+    pub diff: FileDiff,
+    pub highlight: Option<Highlighted>,
+}
+
+#[derive(Debug)]
+pub enum Response {
+    Snapshot(Box<RepoSnapshot>),
+    Log(Box<LogData>),
+    Commit { info: Box<CommitInfo>, files: Vec<DiffData> },
+    WorkingDiff { path: String, staged: bool, diff: Option<DiffData> },
+    RebaseTodo { base: Option<String>, items: Vec<TodoItem> },
+    OpStarted(String),
+    Progress(String),
+    OpFinished { op: Op, result: Result<String, String> },
+    Command(CommandRecord),
+    Error(String),
+}
+
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
+pub struct Worker {
+    tx: Sender<Request>,
+    rx: Receiver<Response>,
+}
+
+impl Worker {
+    /// Spawns the worker thread. `notify` is called after every response
+    /// (used to request a repaint).
+    pub fn spawn(mut repo: Repo, options: Options, notify: Notify) -> Worker {
+        let (req_tx, req_rx) = unbounded::<Request>();
+        let (resp_tx, resp_rx) = unbounded::<Response>();
+        {
+            let tx = resp_tx.clone();
+            let n = notify.clone();
+            repo.set_logger(Some(Arc::new(move |rec: &CommandRecord| {
+                let _ = tx.send(Response::Command(rec.clone()));
+                n();
+            })));
+        }
+        thread::Builder::new()
+            .name(format!("oxigit-worker-{}", repo.name()))
+            .spawn(move || run(repo, options, req_rx, resp_tx, notify))
+            .expect("spawn worker thread");
+        Worker { tx: req_tx, rx: resp_rx }
+    }
+
+    pub fn send(&self, req: Request) {
+        let _ = self.tx.send(req);
+    }
+
+    /// A sender for other threads (e.g. the file watcher).
+    pub fn sender(&self) -> Sender<Request> {
+        self.tx.clone()
+    }
+
+    pub fn try_iter(&self) -> impl Iterator<Item = Response> + '_ {
+        self.rx.try_iter()
+    }
+
+    /// Blocking receive with timeout (for tests).
+    #[cfg(test)]
+    pub fn recv_timeout(&self, d: std::time::Duration) -> Option<Response> {
+        self.rx.recv_timeout(d).ok()
+    }
+}
+
+fn diff_data(diff: FileDiff, o: &Options) -> DiffData {
+    let hl = if o.highlight { highlight::highlight_diff(&diff, o.dark) } else { None };
+    DiffData { diff, highlight: hl }
+}
+
+fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response>, notify: Notify) {
+    let send = |r: Response| {
+        let _ = tx.send(r);
+        notify();
+    };
+    while let Ok(first) = rx.recv() {
+        // Coalesce queued requests: one refresh per batch, after any ops.
+        let mut batch = vec![first];
+        batch.extend(rx.try_iter());
+        let mut refresh = false;
+        for req in batch {
+            match req {
+                Request::Refresh => refresh = true,
+                Request::SetOptions(o) => {
+                    refresh |= o.log_limit != opts.log_limit;
+                    opts = o;
+                }
+                Request::Run(op) => {
+                    send(Response::OpStarted(op.label()));
+                    let result = repo
+                        .execute_with_progress(&op, &mut |line| send(Response::Progress(line.to_string())))
+                        .map_err(|e| e.to_string());
+                    send(Response::OpFinished { op, result });
+                    refresh = true;
+                }
+                Request::LoadCommit { id } => match (repo.commit_info(&id), repo.commit_diff(&id, opts.context_lines)) {
+                    (Ok(info), Ok(files)) => send(Response::Commit {
+                        info: Box::new(info),
+                        files: files.into_iter().map(|f| diff_data(f, &opts)).collect(),
+                    }),
+                    (Err(e), _) | (_, Err(e)) => send(Response::Error(e.to_string())),
+                },
+                Request::LoadWorkingDiff { path, staged } => {
+                    let r = if staged {
+                        repo.diff_staged(&path, opts.context_lines)
+                    } else {
+                        repo.diff_unstaged(&path, opts.context_lines)
+                    };
+                    match r {
+                        Ok(d) => send(Response::WorkingDiff { path, staged, diff: d.map(|d| diff_data(d, &opts)) }),
+                        Err(e) => send(Response::Error(e.to_string())),
+                    }
+                }
+                Request::LoadRebaseTodo { base } => match repo.rebase_todo(base.as_deref()) {
+                    Ok(items) => send(Response::RebaseTodo { base, items }),
+                    Err(e) => send(Response::Error(e.to_string())),
+                },
+            }
+        }
+        if refresh {
+            match repo.snapshot() {
+                Ok(s) => send(Response::Snapshot(Box::new(s))),
+                Err(e) => send(Response::Error(e.to_string())),
+            }
+            match repo.log(opts.log_limit) {
+                Ok(l) => send(Response::Log(Box::new(l))),
+                Err(e) => send(Response::Error(e.to_string())),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::Duration;
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let ok = Command::new("git").args(args).current_dir(dir).status().unwrap().success();
+        assert!(ok, "git {args:?}");
+    }
+
+    fn repo() -> (tempfile::TempDir, Repo) {
+        let d = tempfile::TempDir::new().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        git(d.path(), &["config", "user.name", "T"]);
+        git(d.path(), &["config", "user.email", "t@e.com"]);
+        git(d.path(), &["config", "commit.gpgsign", "false"]);
+        std::fs::write(d.path().join("a.rs"), "fn main() {}\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "init"]);
+        let r = Repo::open(d.path()).unwrap();
+        (d, r)
+    }
+
+    /// Collect responses until `pred` matches one (or time out).
+    fn wait_for(w: &Worker, mut pred: impl FnMut(&Response) -> bool) -> Vec<Response> {
+        let mut seen = Vec::new();
+        while let Some(r) = w.recv_timeout(Duration::from_secs(10)) {
+            let done = pred(&r);
+            seen.push(r);
+            if done {
+                return seen;
+            }
+        }
+        panic!("timed out; saw {seen:?}");
+    }
+
+    #[test]
+    fn refresh_sends_snapshot_and_log() {
+        let (_d, r) = repo();
+        let w = Worker::spawn(r, Options::default(), Arc::new(|| {}));
+        w.send(Request::Refresh);
+        let seen = wait_for(&w, |r| matches!(r, Response::Log(_)));
+        assert!(seen.iter().any(|r| matches!(r, Response::Snapshot(s) if s.branches.len() == 1)));
+        assert!(matches!(seen.last(), Some(Response::Log(l)) if l.commits.len() == 1));
+    }
+
+    #[test]
+    fn run_op_reports_and_refreshes() {
+        let (d, r) = repo();
+        std::fs::write(d.path().join("b.txt"), "b\n").unwrap();
+        let w = Worker::spawn(r, Options::default(), Arc::new(|| {}));
+        w.send(Request::Run(Op::Stage { paths: vec!["b.txt".into()] }));
+        let seen = wait_for(&w, |r| matches!(r, Response::Snapshot(_)));
+        assert!(seen.iter().any(|r| matches!(r, Response::OpStarted(_))));
+        assert!(seen.iter().any(|r| matches!(r, Response::Command(c) if c.args[0] == "add")));
+        assert!(seen.iter().any(|r| matches!(r, Response::OpFinished { result: Ok(_), .. })));
+        match seen.last() {
+            Some(Response::Snapshot(s)) => assert_eq!(s.status.staged.len(), 1),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn failed_op_reports_error() {
+        let (_d, r) = repo();
+        let w = Worker::spawn(r, Options::default(), Arc::new(|| {}));
+        w.send(Request::Run(Op::Checkout { target: "nope".into() }));
+        let seen = wait_for(&w, |r| matches!(r, Response::OpFinished { .. }));
+        assert!(matches!(seen.last(), Some(Response::OpFinished { result: Err(_), .. })));
+    }
+
+    #[test]
+    fn loads_diffs_with_highlighting() {
+        let (d, r) = repo();
+        std::fs::write(d.path().join("a.rs"), "fn main() { let x = 1; }\n").unwrap();
+        let w = Worker::spawn(r, Options::default(), Arc::new(|| {}));
+        w.send(Request::LoadWorkingDiff { path: "a.rs".into(), staged: false });
+        let seen = wait_for(&w, |r| matches!(r, Response::WorkingDiff { .. }));
+        match seen.last() {
+            Some(Response::WorkingDiff { diff: Some(dd), staged: false, .. }) => {
+                assert_eq!(dd.diff.hunks.len(), 1);
+                let hl = dd.highlight.as_ref().expect("rust is highlighted");
+                assert_eq!(hl.len(), 1);
+                assert_eq!(hl[0].len(), dd.diff.hunks[0].lines.len());
+            }
+            other => panic!("{other:?}"),
+        }
+        w.send(Request::LoadCommit { id: "HEAD".into() });
+        let seen = wait_for(&w, |r| matches!(r, Response::Commit { .. }));
+        assert!(matches!(seen.last(), Some(Response::Commit { files, .. }) if files.len() == 1));
+    }
+
+    #[test]
+    fn notify_is_called() {
+        let (_d, r) = repo();
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = count.clone();
+        let w = Worker::spawn(r, Options::default(), Arc::new(move || {
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        w.send(Request::Refresh);
+        wait_for(&w, |r| matches!(r, Response::Log(_)));
+        assert!(count.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    }
+}

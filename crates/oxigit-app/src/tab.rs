@@ -1,0 +1,362 @@
+//! State of one open repository and the glue between views and the worker.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use oxigit_core::model::{CommitInfo, LogData, RepoSnapshot};
+use oxigit_core::{CommandRecord, Op, Repo};
+
+use crate::dialogs::Dialog;
+use crate::settings::Settings;
+use crate::views::rebase::RebaseEditor;
+use crate::watcher::RepoWatcher;
+use crate::worker::{DiffData, Request, Response, Worker};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Changes,
+    History,
+}
+
+/// Something a view asked for; processed after drawing.
+#[derive(Debug, Clone)]
+pub enum Action {
+    Run(Op),
+    Dialog(Dialog),
+    /// Checkout that first checks for local changes.
+    Checkout(String),
+    SelectCommit(String),
+    SelectChange { path: String, staged: bool },
+    ShowView(View),
+    StartInteractiveRebase { base: Option<String> },
+    Copy(String),
+    Refresh,
+    /// Load more history.
+    LoadMore,
+    /// Scroll the history table to the selected commit.
+    ScrollToSelected,
+    /// Open a path (e.g. a worktree) in a new tab.
+    OpenRepo(PathBuf),
+    Toast(Toast),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct Toast {
+    pub kind: ToastKind,
+    pub text: String,
+}
+
+impl Toast {
+    pub fn error(t: impl Into<String>) -> Self {
+        Toast { kind: ToastKind::Error, text: t.into() }
+    }
+    pub fn success(t: impl Into<String>) -> Self {
+        Toast { kind: ToastKind::Success, text: t.into() }
+    }
+}
+
+pub struct CommitDetail {
+    pub info: CommitInfo,
+    pub files: Vec<DiffData>,
+    pub selected_file: usize,
+}
+
+pub struct SelectedChange {
+    pub path: String,
+    pub staged: bool,
+}
+
+pub const MAX_LOG_ENTRIES: usize = 500;
+
+pub struct RepoTab {
+    pub path: PathBuf,
+    pub name: String,
+    worker: Worker,
+    _watcher: Option<RepoWatcher>,
+
+    pub snapshot: Option<RepoSnapshot>,
+    pub log: Option<LogData>,
+    pub view: View,
+
+    pub selected_commit: Option<String>,
+    pub commit_detail: Option<CommitDetail>,
+    pub scroll_to_selected: bool,
+    pub history_filter: String,
+
+    pub selected_change: Option<SelectedChange>,
+    pub working_diff: Option<DiffData>,
+    pub line_selection: BTreeSet<(usize, usize)>,
+    pub commit_msg: String,
+    pub amend: bool,
+    pub signoff: bool,
+
+    pub sidebar_filter: String,
+    pub log_limit: usize,
+    pub busy: Option<String>,
+    pub progress: Option<String>,
+    pub command_log: VecDeque<CommandRecord>,
+    pub dialog: Option<Dialog>,
+    pub rebase_editor: Option<RebaseEditor>,
+    pub toasts: Vec<Toast>,
+    /// Paths to open as new tabs (bubbled to the app).
+    pub open_requests: Vec<PathBuf>,
+}
+
+impl RepoTab {
+    pub fn open(path: PathBuf, settings: &Settings, ctx: &egui::Context) -> Result<RepoTab, String> {
+        let mut repo = Repo::open(&path).map_err(|e| e.to_string())?;
+        repo.set_helper_exe(std::env::current_exe().ok());
+        if let Ok(exe) = std::env::current_exe() {
+            crate::askpass::configure(&mut repo, &exe);
+        }
+        let workdir = repo.workdir().to_path_buf();
+        let name = repo.name();
+        let c = ctx.clone();
+        let worker = Worker::spawn(repo, settings.worker_options(), Arc::new(move || c.request_repaint()));
+        worker.send(Request::Refresh);
+        let watcher_tx = worker.sender();
+        let watcher = RepoWatcher::start(&workdir, move || {
+            let _ = watcher_tx.send(Request::Refresh);
+        });
+        Ok(RepoTab {
+            path: workdir,
+            name,
+            worker,
+            _watcher: watcher,
+            snapshot: None,
+            log: None,
+            view: View::Changes,
+            selected_commit: None,
+            commit_detail: None,
+            scroll_to_selected: false,
+            history_filter: String::new(),
+            selected_change: None,
+            working_diff: None,
+            line_selection: BTreeSet::new(),
+            commit_msg: String::new(),
+            amend: false,
+            signoff: false,
+            sidebar_filter: String::new(),
+            log_limit: settings.log_limit,
+            busy: None,
+            progress: None,
+            command_log: VecDeque::new(),
+            dialog: None,
+            rebase_editor: None,
+            toasts: Vec::new(),
+            open_requests: Vec::new(),
+        })
+    }
+
+    pub fn send(&self, req: Request) {
+        self.worker.send(req);
+    }
+
+    pub fn current_branch(&self) -> Option<&str> {
+        self.snapshot.as_ref().and_then(|s| s.head.branch.as_deref())
+    }
+
+    /// Drains worker responses and updates state.
+    pub fn poll(&mut self) {
+        let responses: Vec<Response> = self.worker.try_iter().collect();
+        for r in responses {
+            self.handle(r);
+        }
+    }
+
+    fn handle(&mut self, r: Response) {
+        match r {
+            Response::Snapshot(s) => {
+                self.snapshot = Some(*s);
+                self.revalidate_selected_change();
+            }
+            Response::Log(l) => {
+                if let Some(sel) = &self.selected_commit
+                    && !l.commits.iter().any(|c| &c.id == sel)
+                    && !self.is_stash(sel)
+                {
+                    self.selected_commit = None;
+                    self.commit_detail = None;
+                }
+                self.log = Some(*l);
+            }
+            Response::Commit { info, files } => {
+                if self.selected_commit.as_deref() == Some(info.id.as_str()) {
+                    let keep = self.commit_detail.as_ref().filter(|d| d.info.id == info.id).map(|d| d.selected_file);
+                    self.commit_detail = Some(CommitDetail {
+                        selected_file: keep.unwrap_or(0).min(files.len().saturating_sub(1)),
+                        info: *info,
+                        files,
+                    });
+                }
+            }
+            Response::WorkingDiff { path, staged, diff } => {
+                if self.selected_change.as_ref().is_some_and(|s| s.path == path && s.staged == staged) {
+                    self.working_diff = diff;
+                    self.line_selection.clear();
+                }
+            }
+            Response::RebaseTodo { base, items } => {
+                if items.is_empty() {
+                    self.toasts.push(Toast::error("No commits to rebase"));
+                } else {
+                    self.rebase_editor = Some(RebaseEditor::new(base, items));
+                }
+            }
+            Response::OpStarted(label) => {
+                self.busy = Some(label);
+                self.progress = None;
+            }
+            Response::Progress(p) => self.progress = Some(p),
+            Response::OpFinished { op, result } => {
+                self.busy = None;
+                self.progress = None;
+                match result {
+                    Ok(_) => {
+                        if matches!(op, Op::Commit { .. }) {
+                            self.commit_msg.clear();
+                            self.amend = false;
+                        }
+                        if op.is_network() || matches!(op, Op::Commit { .. } | Op::Merge { .. } | Op::Rebase { .. }) {
+                            self.toasts.push(Toast::success(format!("{} — done", op.label())));
+                        }
+                    }
+                    Err(e) => self.toasts.push(Toast::error(format!("{} failed:\n{}", op.label(), clean_error(&e)))),
+                }
+            }
+            Response::Command(rec) => {
+                self.command_log.push_back(rec);
+                while self.command_log.len() > MAX_LOG_ENTRIES {
+                    self.command_log.pop_front();
+                }
+            }
+            Response::Error(e) => self.toasts.push(Toast::error(e)),
+        }
+    }
+
+    fn is_stash(&self, id: &str) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| s.stashes.iter().any(|st| st.id == id))
+    }
+
+    /// After a refresh, keep the selected file selected (moving between
+    /// staged/unstaged if needed) and reload its diff.
+    fn revalidate_selected_change(&mut self) {
+        let Some(snap) = &self.snapshot else { return };
+        let Some(sel) = &self.selected_change else { return };
+        let in_unstaged = snap.status.unstaged.iter().any(|e| e.path == sel.path)
+            || snap.status.conflicted.iter().any(|e| e.path == sel.path);
+        let in_staged = snap.status.staged.iter().any(|e| e.path == sel.path);
+        let staged = match (sel.staged, in_unstaged, in_staged) {
+            (true, _, true) => Some(true),
+            (false, true, _) => Some(false),
+            (_, true, false) => Some(false),
+            (_, false, true) => Some(true),
+            _ => None,
+        };
+        match staged {
+            Some(staged) => {
+                let path = sel.path.clone();
+                self.selected_change = Some(SelectedChange { path: path.clone(), staged });
+                self.send(Request::LoadWorkingDiff { path, staged });
+            }
+            None => {
+                self.selected_change = None;
+                self.working_diff = None;
+            }
+        }
+    }
+
+    /// Processes view actions. Returns actions the app must handle.
+    pub fn apply(&mut self, actions: Vec<Action>, ctx: &egui::Context, settings: &Settings) {
+        for a in actions {
+            match a {
+                Action::Run(op) => self.send(Request::Run(op)),
+                Action::Dialog(d) => self.dialog = Some(d),
+                Action::Checkout(target) => {
+                    let dirty = self.snapshot.as_ref().is_some_and(|s| s.status.has_tracked_changes());
+                    if dirty {
+                        self.dialog = Some(Dialog::CheckoutDirty { target });
+                    } else {
+                        self.send(Request::Run(Op::Checkout { target }));
+                    }
+                }
+                Action::SelectCommit(id) => {
+                    if self.selected_commit.as_deref() != Some(id.as_str()) {
+                        self.selected_commit = Some(id.clone());
+                        self.commit_detail = None;
+                        self.send(Request::LoadCommit { id });
+                    }
+                }
+                Action::SelectChange { path, staged } => {
+                    self.selected_change = Some(SelectedChange { path: path.clone(), staged });
+                    self.working_diff = None;
+                    self.line_selection.clear();
+                    self.send(Request::LoadWorkingDiff { path, staged });
+                }
+                Action::ShowView(v) => self.view = v,
+                Action::StartInteractiveRebase { base } => self.send(Request::LoadRebaseTodo { base }),
+                Action::Copy(text) => ctx.copy_text(text),
+                Action::Refresh => {
+                    let mut o = settings.worker_options();
+                    o.log_limit = self.log_limit;
+                    self.send(Request::SetOptions(o));
+                    self.send(Request::Refresh);
+                }
+                Action::LoadMore => {
+                    self.log_limit += settings.log_limit.max(1000);
+                    let mut o = settings.worker_options();
+                    o.log_limit = self.log_limit;
+                    self.send(Request::SetOptions(o));
+                }
+                Action::ScrollToSelected => self.scroll_to_selected = true,
+                Action::OpenRepo(p) => self.open_requests.push(p),
+                Action::Toast(t) => self.toasts.push(t),
+            }
+        }
+    }
+
+    /// Message of the HEAD commit (for amend).
+    pub fn head_message(&self) -> Option<String> {
+        let head = self.snapshot.as_ref()?.head.commit.as_ref()?;
+        self.log.as_ref()?.commits.iter().find(|c| &c.id == head).map(|c| c.message.trim_end().to_string())
+    }
+}
+
+/// Removes git's noisy prefixes from error text for display.
+pub fn clean_error(e: &str) -> String {
+    let lines: Vec<&str> = e
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.is_empty() && !l.starts_with("hint:"))
+        .collect();
+    let mut s = lines.join("\n");
+    if s.chars().count() > 600 {
+        s = s.chars().take(600).collect::<String>() + "…";
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_error_strips_hints_and_blank_lines() {
+        let e = "git merge failed: CONFLICT\n\nhint: do this\nhint: or that\nAutomatic merge failed";
+        assert_eq!(clean_error(e), "git merge failed: CONFLICT\nAutomatic merge failed");
+    }
+
+    #[test]
+    fn clean_error_truncates() {
+        let e = "x".repeat(1000);
+        assert_eq!(clean_error(&e).chars().count(), 601);
+    }
+}

@@ -1,0 +1,473 @@
+//! Modal dialogs for operations that need parameters or confirmation.
+
+use std::path::PathBuf;
+
+use egui::{RichText, Ui};
+use oxigit_core::Op;
+use oxigit_core::model::{MergeMode, RepoSnapshot, ResetMode, WorktreeKind};
+
+use crate::tab::Action;
+use crate::theme;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeMode {
+    NewBranch,
+    Existing,
+    Detached,
+}
+
+#[derive(Debug, Clone)]
+pub enum Dialog {
+    Confirm { title: String, message: String, op: Op, danger: bool },
+    CreateBranch { start: Option<String>, start_label: String, name: String, checkout: bool },
+    RenameBranch { old: String, new: String },
+    Merge { target: String, mode: MergeMode },
+    Rebase { onto: String, autostash: bool },
+    Reset { target: String, label: String, mode: ResetMode },
+    CreateTag { target: String, label: String, name: String, message: String },
+    Stash { message: String, include_untracked: bool, keep_index: bool },
+    AddWorktree { path: String, mode: WorktreeMode, branch: String, start: String },
+    RemoveWorktree { path: PathBuf, force: bool },
+    LockWorktree { path: PathBuf, reason: String },
+    AddRemote { name: String, url: String },
+    RenameRemote { old: String, new: String },
+    Push { remote: String, branch: String, set_upstream: bool, force_with_lease: bool },
+    Pull { rebase: bool },
+    CheckoutDirty { target: String },
+    CheckoutRemote { remote_branch: String, local_name: String },
+    SetUpstream { branch: String, upstream: String },
+    DeleteBranch { name: String, force: bool },
+}
+
+pub fn validate_ref_name(name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Name is required".into());
+    }
+    match oxigit_core::git2::Branch::name_is_valid(name) {
+        Ok(true) => Ok(()),
+        _ => Err(format!("'{name}' is not a valid name")),
+    }
+}
+
+fn required(v: &str, what: &str) -> Result<String, String> {
+    let v = v.trim();
+    if v.is_empty() { Err(format!("{what} is required")) } else { Ok(v.to_string()) }
+}
+
+fn opt(v: &str) -> Option<String> {
+    let v = v.trim();
+    (!v.is_empty()).then(|| v.to_string())
+}
+
+impl Dialog {
+    pub fn title(&self) -> String {
+        match self {
+            Dialog::Confirm { title, .. } => title.clone(),
+            Dialog::CreateBranch { .. } => "Create branch".into(),
+            Dialog::RenameBranch { old, .. } => format!("Rename branch {old}"),
+            Dialog::Merge { target, .. } => format!("Merge {target}"),
+            Dialog::Rebase { onto, .. } => format!("Rebase onto {onto}"),
+            Dialog::Reset { label, .. } => format!("Reset to {label}"),
+            Dialog::CreateTag { .. } => "Create tag".into(),
+            Dialog::Stash { .. } => "Stash changes".into(),
+            Dialog::AddWorktree { .. } => "Add worktree".into(),
+            Dialog::RemoveWorktree { .. } => "Remove worktree".into(),
+            Dialog::LockWorktree { .. } => "Lock worktree".into(),
+            Dialog::AddRemote { .. } => "Add remote".into(),
+            Dialog::RenameRemote { old, .. } => format!("Rename remote {old}"),
+            Dialog::Push { .. } => "Push".into(),
+            Dialog::Pull { .. } => "Pull".into(),
+            Dialog::CheckoutDirty { .. } => "Local changes".into(),
+            Dialog::CheckoutRemote { remote_branch, .. } => format!("Checkout {remote_branch}"),
+            Dialog::SetUpstream { branch, .. } => format!("Set upstream of {branch}"),
+            Dialog::DeleteBranch { name, .. } => format!("Delete branch {name}"),
+        }
+    }
+
+    /// Converts the dialog's current values into actions (primary button).
+    pub fn submit(&self) -> Result<Vec<Action>, String> {
+        let run = |op| Ok(vec![Action::Run(op)]);
+        match self {
+            Dialog::Confirm { op, .. } => run(op.clone()),
+            Dialog::CreateBranch { start, name, checkout, .. } => {
+                validate_ref_name(name)?;
+                run(Op::CreateBranch { name: name.trim().into(), start: start.clone(), checkout: *checkout })
+            }
+            Dialog::RenameBranch { old, new } => {
+                validate_ref_name(new)?;
+                run(Op::RenameBranch { old: old.clone(), new: new.trim().into() })
+            }
+            Dialog::Merge { target, mode } => run(Op::Merge { target: target.clone(), mode: *mode }),
+            Dialog::Rebase { onto, autostash } => run(Op::Rebase { onto: onto.clone(), autostash: *autostash }),
+            Dialog::Reset { target, mode, .. } => run(Op::Reset { target: target.clone(), mode: *mode }),
+            Dialog::CreateTag { target, name, message, .. } => {
+                validate_ref_name(name)?;
+                run(Op::CreateTag { name: name.trim().into(), target: target.clone(), message: opt(message) })
+            }
+            Dialog::Stash { message, include_untracked, keep_index } => run(Op::StashPush {
+                message: opt(message),
+                include_untracked: *include_untracked,
+                keep_index: *keep_index,
+            }),
+            Dialog::AddWorktree { path, mode, branch, start } => {
+                let path = PathBuf::from(required(path, "Path")?);
+                let kind = match mode {
+                    WorktreeMode::NewBranch => {
+                        validate_ref_name(branch)?;
+                        WorktreeKind::NewBranch { name: branch.trim().into(), start: opt(start) }
+                    }
+                    WorktreeMode::Existing => WorktreeKind::Existing { branch: required(branch, "Branch")? },
+                    WorktreeMode::Detached => {
+                        WorktreeKind::Detached { commit: opt(start).unwrap_or_else(|| "HEAD".into()) }
+                    }
+                };
+                run(Op::AddWorktree { path, kind })
+            }
+            Dialog::RemoveWorktree { path, force } => run(Op::RemoveWorktree { path: path.clone(), force: *force }),
+            Dialog::LockWorktree { path, reason } => run(Op::LockWorktree { path: path.clone(), reason: opt(reason) }),
+            Dialog::AddRemote { name, url } => {
+                validate_ref_name(name)?;
+                run(Op::AddRemote { name: name.trim().into(), url: required(url, "URL")? })
+            }
+            Dialog::RenameRemote { old, new } => {
+                validate_ref_name(new)?;
+                run(Op::RenameRemote { old: old.clone(), new: new.trim().into() })
+            }
+            Dialog::Push { remote, branch, set_upstream, force_with_lease } => run(Op::Push {
+                remote: required(remote, "Remote")?,
+                branch: required(branch, "Branch")?,
+                set_upstream: *set_upstream,
+                force_with_lease: *force_with_lease,
+            }),
+            Dialog::Pull { rebase } => run(Op::Pull { rebase: *rebase }),
+            // primary = carry changes over
+            Dialog::CheckoutDirty { target } => run(Op::Checkout { target: target.clone() }),
+            Dialog::CheckoutRemote { remote_branch, local_name } => {
+                validate_ref_name(local_name)?;
+                run(Op::CheckoutRemote { remote_branch: remote_branch.clone(), local_name: local_name.trim().into() })
+            }
+            Dialog::SetUpstream { branch, upstream } => {
+                run(Op::SetUpstream { branch: branch.clone(), upstream: opt(upstream) })
+            }
+            Dialog::DeleteBranch { name, force } => run(Op::DeleteBranch { name: name.clone(), force: *force }),
+        }
+    }
+
+    fn primary_label(&self) -> &'static str {
+        match self {
+            Dialog::Confirm { .. } => "Confirm",
+            Dialog::CreateBranch { .. } => "Create",
+            Dialog::RenameBranch { .. } | Dialog::RenameRemote { .. } => "Rename",
+            Dialog::Merge { .. } => "Merge",
+            Dialog::Rebase { .. } => "Rebase",
+            Dialog::Reset { .. } => "Reset",
+            Dialog::CreateTag { .. } => "Create tag",
+            Dialog::Stash { .. } => "Stash",
+            Dialog::AddWorktree { .. } => "Add worktree",
+            Dialog::RemoveWorktree { .. } => "Remove",
+            Dialog::LockWorktree { .. } => "Lock",
+            Dialog::AddRemote { .. } => "Add",
+            Dialog::Push { .. } => "Push",
+            Dialog::Pull { .. } => "Pull",
+            Dialog::CheckoutDirty { .. } => "Checkout (keep changes)",
+            Dialog::CheckoutRemote { .. } => "Checkout",
+            Dialog::SetUpstream { .. } => "Save",
+            Dialog::DeleteBranch { .. } => "Delete",
+        }
+    }
+
+    fn is_dangerous(&self) -> bool {
+        match self {
+            Dialog::Confirm { danger, .. } => *danger,
+            Dialog::Reset { mode, .. } => *mode == ResetMode::Hard,
+            Dialog::RemoveWorktree { force, .. } => *force,
+            Dialog::DeleteBranch { .. } => true,
+            Dialog::Push { force_with_lease, .. } => *force_with_lease,
+            _ => false,
+        }
+    }
+}
+
+pub enum DialogOutcome {
+    Open,
+    Cancel,
+    Submit(Vec<Action>),
+}
+
+/// Draws the dialog as a modal. Returns what happened this frame.
+pub fn show(dialog: &mut Dialog, ctx: &egui::Context, snapshot: Option<&RepoSnapshot>) -> DialogOutcome {
+    let mut outcome = DialogOutcome::Open;
+    let error_id = egui::Id::new("dialog_error");
+    let modal = egui::Modal::new(egui::Id::new("oxigit_dialog")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        ui.heading(dialog.title());
+        ui.add_space(6.0);
+        let extra = body(dialog, ui, snapshot);
+        if let Some(a) = extra {
+            outcome = DialogOutcome::Submit(a);
+        }
+        if let Some(err) = ui.data(|d| d.get_temp::<String>(error_id)) {
+            ui.colored_label(theme::ERROR, err);
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            let label = dialog.primary_label();
+            let btn = if dialog.is_dangerous() {
+                egui::Button::new(RichText::new(label).color(egui::Color32::WHITE)).fill(theme::DANGER)
+            } else {
+                egui::Button::new(label)
+            };
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+            if ui.add(btn).clicked() || (enter && !matches!(dialog, Dialog::CreateTag { .. })) {
+                match dialog.submit() {
+                    Ok(a) => outcome = DialogOutcome::Submit(a),
+                    Err(e) => {
+                        ui.data_mut(|d| d.insert_temp(error_id, e));
+                    }
+                }
+            }
+            if ui.button("Cancel").clicked() {
+                outcome = DialogOutcome::Cancel;
+            }
+        });
+    });
+    if modal.should_close() && matches!(outcome, DialogOutcome::Open) {
+        outcome = DialogOutcome::Cancel;
+    }
+    if !matches!(outcome, DialogOutcome::Open) {
+        ctx.data_mut(|d| d.remove::<String>(error_id));
+    }
+    outcome
+}
+
+fn text_row(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> egui::Response {
+    ui.label(label);
+    ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(f32::INFINITY))
+}
+
+/// Dialog-specific widgets. May return actions for secondary buttons.
+fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Option<Vec<Action>> {
+    let first_focus = ui.memory(|m| m.focused().is_none());
+    let focus = |r: egui::Response| {
+        if first_focus {
+            r.request_focus();
+        }
+    };
+    match dialog {
+        Dialog::Confirm { message, .. } => {
+            ui.label(message.as_str());
+        }
+        Dialog::CreateBranch { start_label, name, checkout, .. } => {
+            ui.label(format!("Starting at: {start_label}"));
+            focus(text_row(ui, "Branch name", name, "feature/my-change"));
+            ui.checkbox(checkout, "Check out after creating");
+        }
+        Dialog::RenameBranch { new, .. } => focus(text_row(ui, "New name", new, "")),
+        Dialog::Merge { target, mode } => {
+            let cur = snapshot.and_then(|s| s.head.branch.clone()).unwrap_or_else(|| "HEAD".into());
+            ui.label(format!("Merge {target} into {cur}."));
+            ui.radio_value(mode, MergeMode::Default, "Default (fast-forward if possible)");
+            ui.radio_value(mode, MergeMode::NoFastForward, "Always create a merge commit (--no-ff)");
+            ui.radio_value(mode, MergeMode::FastForwardOnly, "Fast-forward only (--ff-only)");
+            ui.radio_value(mode, MergeMode::Squash, "Squash (stage changes, don't commit)");
+        }
+        Dialog::Rebase { onto, autostash } => {
+            let cur = snapshot.and_then(|s| s.head.branch.clone()).unwrap_or_else(|| "HEAD".into());
+            ui.label(format!("Replay commits of {cur} on top of {onto}."));
+            ui.checkbox(autostash, "Stash local changes automatically (--autostash)");
+        }
+        Dialog::Reset { mode, .. } => {
+            let cur = snapshot.and_then(|s| s.head.branch.clone()).unwrap_or_else(|| "HEAD".into());
+            ui.label(format!("Move {cur} to this commit."));
+            ui.radio_value(mode, ResetMode::Soft, "Soft — keep index and working tree");
+            ui.radio_value(mode, ResetMode::Mixed, "Mixed — keep working tree, reset index");
+            ui.radio_value(mode, ResetMode::Hard, "Hard — discard all local changes");
+            if *mode == ResetMode::Hard {
+                ui.colored_label(theme::ERROR, "Uncommitted changes will be lost.");
+            }
+        }
+        Dialog::CreateTag { label, name, message, .. } => {
+            ui.label(format!("Tag commit {label}"));
+            focus(text_row(ui, "Tag name", name, "v1.0.0"));
+            ui.label("Message (optional; makes an annotated tag)");
+            ui.add(egui::TextEdit::multiline(message).desired_rows(3).desired_width(f32::INFINITY));
+        }
+        Dialog::Stash { message, include_untracked, keep_index } => {
+            focus(text_row(ui, "Message (optional)", message, "work in progress"));
+            ui.checkbox(include_untracked, "Include untracked files");
+            ui.checkbox(keep_index, "Keep staged changes in the index");
+        }
+        Dialog::AddWorktree { path, mode, branch, start } => {
+            ui.horizontal(|ui| {
+                ui.label("Folder");
+                if ui.button("Browse…").clicked()
+                    && let Some(p) = rfd::FileDialog::new().pick_folder()
+                {
+                    *path = p.to_string_lossy().into_owned();
+                }
+            });
+            ui.add(egui::TextEdit::singleline(path).desired_width(f32::INFINITY).hint_text("/path/to/new/worktree"));
+            ui.horizontal(|ui| {
+                ui.radio_value(mode, WorktreeMode::NewBranch, "New branch");
+                ui.radio_value(mode, WorktreeMode::Existing, "Existing branch");
+                ui.radio_value(mode, WorktreeMode::Detached, "Detached");
+            });
+            match mode {
+                WorktreeMode::NewBranch => {
+                    text_row(ui, "New branch name", branch, "feature/x");
+                    text_row(ui, "Start point (optional)", start, "HEAD");
+                }
+                WorktreeMode::Existing => {
+                    let branches: Vec<String> = snapshot
+                        .map(|s| s.branches.iter().filter(|b| !b.is_head).map(|b| b.name.clone()).collect())
+                        .unwrap_or_default();
+                    egui::ComboBox::from_id_salt("wt_branch")
+                        .selected_text(if branch.is_empty() { "Choose branch" } else { branch.as_str() })
+                        .width(300.0)
+                        .show_ui(ui, |ui| {
+                            for b in branches {
+                                ui.selectable_value(branch, b.clone(), b);
+                            }
+                        });
+                }
+                WorktreeMode::Detached => {
+                    text_row(ui, "Commit", start, "HEAD");
+                }
+            }
+        }
+        Dialog::RemoveWorktree { path, force } => {
+            ui.label(format!("Remove the worktree at {}?", path.display()));
+            ui.checkbox(force, "Force (discard uncommitted changes in it)");
+        }
+        Dialog::LockWorktree { reason, .. } => focus(text_row(ui, "Reason (optional)", reason, "on removable drive")),
+        Dialog::AddRemote { name, url } => {
+            focus(text_row(ui, "Name", name, "origin"));
+            text_row(ui, "URL", url, "https://github.com/user/repo.git");
+        }
+        Dialog::RenameRemote { new, .. } => focus(text_row(ui, "New name", new, "")),
+        Dialog::Push { remote, branch, set_upstream, force_with_lease } => {
+            let remotes: Vec<String> =
+                snapshot.map(|s| s.remotes.iter().map(|r| r.name.clone()).collect()).unwrap_or_default();
+            ui.horizontal(|ui| {
+                ui.label("Remote");
+                egui::ComboBox::from_id_salt("push_remote").selected_text(remote.as_str()).show_ui(ui, |ui| {
+                    for r in remotes {
+                        ui.selectable_value(remote, r.clone(), r);
+                    }
+                });
+            });
+            text_row(ui, "Branch", branch, "");
+            ui.checkbox(set_upstream, "Set as upstream (-u)");
+            ui.checkbox(force_with_lease, "Force with lease (overwrite remote history safely)");
+        }
+        Dialog::Pull { rebase } => {
+            ui.radio_value(rebase, false, "Merge remote changes");
+            ui.radio_value(rebase, true, "Rebase local commits on top (--rebase)");
+        }
+        Dialog::CheckoutDirty { target } => {
+            ui.label(format!(
+                "You have uncommitted changes. How do you want to check out {}?",
+                short_target(target)
+            ));
+            if ui.button("Stash changes, then checkout").clicked() {
+                return Some(vec![Action::Run(Op::StashAndCheckout { target: target.clone() })]);
+            }
+        }
+        Dialog::CheckoutRemote { local_name, .. } => focus(text_row(ui, "Local branch name", local_name, "")),
+        Dialog::SetUpstream { upstream, .. } => {
+            let candidates: Vec<String> = snapshot
+                .map(|s| s.remotes.iter().flat_map(|r| r.branches.iter().map(|b| b.name.clone())).collect())
+                .unwrap_or_default();
+            egui::ComboBox::from_id_salt("upstream")
+                .selected_text(if upstream.is_empty() { "(none)" } else { upstream.as_str() })
+                .width(300.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(upstream, String::new(), "(none)");
+                    for c in candidates {
+                        ui.selectable_value(upstream, c.clone(), c);
+                    }
+                });
+        }
+        Dialog::DeleteBranch { name, force } => {
+            ui.label(format!("Delete local branch {name}?"));
+            ui.checkbox(force, "Force delete even if not fully merged (-D)");
+        }
+    }
+    None
+}
+
+fn short_target(t: &str) -> &str {
+    if t.len() == 40 { &t[..7] } else { t }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn op(d: &Dialog) -> Op {
+        match d.submit().unwrap().as_slice() {
+            [Action::Run(op)] => op.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn ref_name_validation() {
+        assert!(validate_ref_name("feature/x").is_ok());
+        assert!(validate_ref_name("").is_err());
+        assert!(validate_ref_name("bad name").is_err());
+        assert!(validate_ref_name("a..b").is_err());
+        assert!(validate_ref_name("x.lock").is_err());
+    }
+
+    #[test]
+    fn create_branch_trims_and_validates() {
+        let d = Dialog::CreateBranch { start: Some("abc".into()), start_label: "abc".into(), name: " feat ".into(), checkout: true };
+        assert_eq!(op(&d), Op::CreateBranch { name: "feat".into(), start: Some("abc".into()), checkout: true });
+        let bad = Dialog::CreateBranch { start: None, start_label: String::new(), name: "no way".into(), checkout: false };
+        assert!(bad.submit().is_err());
+    }
+
+    #[test]
+    fn tag_message_optional() {
+        let d = Dialog::CreateTag { target: "HEAD".into(), label: String::new(), name: "v1".into(), message: "  ".into() };
+        assert_eq!(op(&d), Op::CreateTag { name: "v1".into(), target: "HEAD".into(), message: None });
+    }
+
+    #[test]
+    fn worktree_kinds() {
+        let mut d = Dialog::AddWorktree {
+            path: "/tmp/wt".into(),
+            mode: WorktreeMode::NewBranch,
+            branch: "wt".into(),
+            start: String::new(),
+        };
+        assert_eq!(
+            op(&d),
+            Op::AddWorktree { path: "/tmp/wt".into(), kind: WorktreeKind::NewBranch { name: "wt".into(), start: None } }
+        );
+        if let Dialog::AddWorktree { mode, .. } = &mut d {
+            *mode = WorktreeMode::Detached;
+        }
+        assert_eq!(
+            op(&d),
+            Op::AddWorktree { path: "/tmp/wt".into(), kind: WorktreeKind::Detached { commit: "HEAD".into() } }
+        );
+        let empty = Dialog::AddWorktree { path: " ".into(), mode: WorktreeMode::Existing, branch: "x".into(), start: String::new() };
+        assert!(empty.submit().is_err());
+    }
+
+    #[test]
+    fn upstream_empty_means_unset() {
+        let d = Dialog::SetUpstream { branch: "main".into(), upstream: String::new() };
+        assert_eq!(op(&d), Op::SetUpstream { branch: "main".into(), upstream: None });
+    }
+
+    #[test]
+    fn danger_flags() {
+        assert!(Dialog::Reset { target: "x".into(), label: "x".into(), mode: ResetMode::Hard }.is_dangerous());
+        assert!(!Dialog::Reset { target: "x".into(), label: "x".into(), mode: ResetMode::Soft }.is_dangerous());
+    }
+}

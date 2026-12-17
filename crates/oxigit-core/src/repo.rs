@@ -49,6 +49,11 @@ impl Repo {
         self.cli.set_logger(logger);
     }
 
+    /// Sets an environment variable for every git invocation of this repo.
+    pub fn set_env(&mut self, key: &str, value: impl Into<String>) {
+        self.cli.set_env(key, value);
+    }
+
     /// Executable that implements `--sequence-editor` (see [`crate::helper`]).
     pub fn set_helper_exe(&mut self, exe: Option<PathBuf>) {
         self.helper_exe = exe;

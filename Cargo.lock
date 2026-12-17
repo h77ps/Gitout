@@ -2641,12 +2641,15 @@ dependencies = [
  "crossbeam-channel",
  "directories",
  "eframe",
+ "egui",
  "egui_extras",
  "notify-debouncer-mini",
  "oxigit-core",
  "rfd",
  "serde",
+ "serde_json",
  "syntect",
+ "tempfile",
  "tracing",
 ]
 

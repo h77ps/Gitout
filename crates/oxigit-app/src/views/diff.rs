@@ -1,0 +1,278 @@
+//! Unified diff viewer with hunk/line staging controls.
+
+use std::collections::BTreeSet;
+
+use egui::text::LayoutJob;
+use egui::{Color32, FontId, RichText, Sense, TextFormat, Ui, vec2};
+use oxigit_core::model::{FileDiff, LineKind};
+use oxigit_core::patch::{self, PatchMode};
+
+use crate::dialogs::Dialog;
+use crate::tab::Action;
+use crate::theme;
+use crate::worker::DiffData;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffRow {
+    Hunk(usize),
+    Line(usize, usize),
+}
+
+/// Flattens a diff into rows for virtualised rendering.
+pub fn diff_rows(diff: &FileDiff) -> Vec<DiffRow> {
+    let mut rows = Vec::new();
+    for (h, hunk) in diff.hunks.iter().enumerate() {
+        rows.push(DiffRow::Hunk(h));
+        rows.extend((0..hunk.lines.len()).map(|l| DiffRow::Line(h, l)));
+    }
+    rows
+}
+
+/// What staging controls to offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffMode {
+    ReadOnly,
+    Unstaged,
+    Staged,
+}
+
+fn confirm_discard(op: oxigit_core::Op, what: &str) -> Action {
+    Action::Dialog(Dialog::Confirm {
+        title: "Discard changes".into(),
+        message: format!("Discard {what}? This cannot be undone."),
+        op,
+        danger: true,
+    })
+}
+
+/// Draws a diff. `selection` holds selected `(hunk, line)` pairs for staging.
+pub fn show(
+    ui: &mut Ui,
+    data: &DiffData,
+    mode: DiffMode,
+    selection: &mut BTreeSet<(usize, usize)>,
+    dark: bool,
+    actions: &mut Vec<Action>,
+) {
+    let diff = &data.diff;
+    let colors = theme::diff_colors(dark);
+    let partial = mode != DiffMode::ReadOnly && patch::supports_partial(diff);
+
+    // Header
+    ui.horizontal(|ui| {
+        let title = match &diff.old_path {
+            Some(old) => format!("{old} → {}", diff.path),
+            None => diff.path.clone(),
+        };
+        ui.label(RichText::new(diff.kind.letter()).color(theme::kind_color(diff.kind)).strong());
+        ui.label(RichText::new(title).strong());
+        let (a, r) = diff.added_removed();
+        ui.label(RichText::new(format!("+{a}")).color(colors.added_fg));
+        ui.label(RichText::new(format!("-{r}")).color(colors.removed_fg));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let path = vec![diff.path.clone()];
+            match mode {
+                DiffMode::Unstaged => {
+                    if ui.button("Discard file").clicked() {
+                        actions.push(confirm_discard(oxigit_core::Op::Discard { paths: path.clone() }, &diff.path));
+                    }
+                    if ui.button("Stage file").clicked() {
+                        actions.push(Action::Run(oxigit_core::Op::Stage { paths: path }));
+                    }
+                }
+                DiffMode::Staged => {
+                    if ui.button("Unstage file").clicked() {
+                        actions.push(Action::Run(oxigit_core::Op::Unstage { paths: path }));
+                    }
+                }
+                DiffMode::ReadOnly => {}
+            }
+        });
+    });
+
+    if partial && !selection.is_empty() {
+        ui.horizontal(|ui| {
+            ui.label(format!("{} line(s) selected", selection.len()));
+            match mode {
+                DiffMode::Unstaged => {
+                    if ui.button("Stage selected lines").clicked()
+                        && let Some(op) = patch::selection_op(diff, selection, PatchMode::Stage)
+                    {
+                        actions.push(Action::Run(op));
+                    }
+                    if ui.button("Discard selected lines").clicked()
+                        && let Some(op) = patch::selection_op(diff, selection, PatchMode::Discard)
+                    {
+                        actions.push(confirm_discard(op, "the selected lines"));
+                    }
+                }
+                DiffMode::Staged => {
+                    if ui.button("Unstage selected lines").clicked()
+                        && let Some(op) = patch::selection_op(diff, selection, PatchMode::Unstage)
+                    {
+                        actions.push(Action::Run(op));
+                    }
+                }
+                DiffMode::ReadOnly => {}
+            }
+            if ui.button("Clear selection").clicked() {
+                selection.clear();
+            }
+        });
+    } else if partial {
+        ui.weak("Click lines to select them for partial staging; use hunk buttons for whole hunks.");
+    }
+    ui.separator();
+
+    if diff.binary {
+        ui.label("Binary file — no text diff.");
+        return;
+    }
+    if diff.hunks.is_empty() {
+        ui.weak("No content changes (mode or rename only).");
+        return;
+    }
+    if diff.truncated {
+        ui.colored_label(theme::WARNING, "Diff is too large; showing only the beginning.");
+    }
+
+    let rows = diff_rows(diff);
+    let font = FontId::monospace(12.5);
+    let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 4.0;
+    let max_lineno = diff.hunks.iter().flat_map(|h| &h.lines).filter_map(|l| l.new_lineno.max(l.old_lineno)).max().unwrap_or(0);
+    let digits = max_lineno.to_string().len().max(3);
+    let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+    let num_w = char_w * digits as f32 + 8.0;
+    let text_color = ui.visuals().text_color();
+
+    egui::ScrollArea::both().auto_shrink([false, false]).id_salt(("diff", &diff.path)).show_rows(
+        ui,
+        row_h,
+        rows.len(),
+        |ui, range| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for row in &rows[range] {
+                match *row {
+                    DiffRow::Hunk(h) => {
+                        let hunk = &diff.hunks[h];
+                        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(600.0), row_h), Sense::hover());
+                        ui.painter().rect_filled(rect, 0.0, colors.hunk_bg);
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(6.0, 1.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                        child.label(RichText::new(&hunk.header).font(font.clone()).color(colors.lineno));
+                        if partial {
+                            child.add_space(16.0);
+                            let small = |t: &str| egui::Button::new(RichText::new(t).small()).min_size(vec2(0.0, row_h - 4.0));
+                            match mode {
+                                DiffMode::Unstaged => {
+                                    if child.add(small("Stage hunk")).clicked()
+                                        && let Some(op) = patch::hunk_op(diff, h, PatchMode::Stage)
+                                    {
+                                        actions.push(Action::Run(op));
+                                    }
+                                    if child.add(small("Discard hunk")).clicked()
+                                        && let Some(op) = patch::hunk_op(diff, h, PatchMode::Discard)
+                                    {
+                                        actions.push(confirm_discard(op, "this hunk"));
+                                    }
+                                }
+                                DiffMode::Staged => {
+                                    if child.add(small("Unstage hunk")).clicked()
+                                        && let Some(op) = patch::hunk_op(diff, h, PatchMode::Unstage)
+                                    {
+                                        actions.push(Action::Run(op));
+                                    }
+                                }
+                                DiffMode::ReadOnly => {}
+                            }
+                        }
+                    }
+                    DiffRow::Line(h, l) => {
+                        let line = &diff.hunks[h].lines[l];
+                        let selectable = partial && line.kind != LineKind::Context;
+                        let selected = selection.contains(&(h, l));
+                        let width = ui.available_width().max(600.0);
+                        let (rect, resp) = ui.allocate_exact_size(
+                            vec2(width, row_h),
+                            if selectable { Sense::click() } else { Sense::hover() },
+                        );
+                        let bg = match (selected, line.kind) {
+                            (true, _) => colors.selected_bg,
+                            (_, LineKind::Added) => colors.added_bg,
+                            (_, LineKind::Removed) => colors.removed_bg,
+                            _ => Color32::TRANSPARENT,
+                        };
+                        if bg != Color32::TRANSPARENT {
+                            ui.painter().rect_filled(rect, 0.0, bg);
+                        }
+                        if selectable && resp.hovered() {
+                            ui.painter().rect_stroke(rect, 0.0, (1.0, colors.selected_bg), egui::StrokeKind::Inside);
+                        }
+                        let num = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+                        let y = rect.center().y;
+                        let p = ui.painter();
+                        p.text(egui::pos2(rect.left() + num_w - 4.0, y), egui::Align2::RIGHT_CENTER, num(line.old_lineno), font.clone(), colors.lineno);
+                        p.text(egui::pos2(rect.left() + 2.0 * num_w - 4.0, y), egui::Align2::RIGHT_CENTER, num(line.new_lineno), font.clone(), colors.lineno);
+                        let (sign, sign_color) = match line.kind {
+                            LineKind::Added => ("+", colors.added_fg),
+                            LineKind::Removed => ("-", colors.removed_fg),
+                            LineKind::Context => (" ", colors.lineno),
+                        };
+                        let x0 = rect.left() + 2.0 * num_w + 6.0;
+                        p.text(egui::pos2(x0, y), egui::Align2::LEFT_CENTER, sign, font.clone(), sign_color);
+                        let job = line_job(line, data.highlight.as_ref().and_then(|hl| hl.get(h)).and_then(|v| v.get(l)), &font, text_color);
+                        let galley = ui.fonts_mut(|f| f.layout_job(job));
+                        let text_pos = egui::pos2(x0 + char_w * 2.0, y - galley.size().y / 2.0);
+                        ui.painter().galley(text_pos, galley, text_color);
+                        if line.no_newline {
+                            ui.painter().text(rect.right_center() - vec2(6.0, 0.0), egui::Align2::RIGHT_CENTER, "⏎̸ no newline", FontId::proportional(10.0), colors.lineno);
+                        }
+                        if resp.clicked() {
+                            if selected {
+                                selection.remove(&(h, l));
+                            } else {
+                                selection.insert((h, l));
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    );
+}
+
+fn line_job(
+    line: &oxigit_core::model::DiffLine,
+    spans: Option<&Vec<crate::highlight::Span>>,
+    font: &FontId,
+    default: Color32,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let content = line.content.replace('\t', "    ");
+    match spans {
+        Some(spans) if !spans.is_empty() => {
+            for s in spans {
+                let [r, g, b] = s.color;
+                job.append(&s.text.replace('\t', "    "), 0.0, TextFormat::simple(font.clone(), Color32::from_rgb(r, g, b)));
+            }
+        }
+        _ => job.append(&content, 0.0, TextFormat::simple(font.clone(), default)),
+    }
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxigit_core::model::{ChangeKind, DiffLine, Hunk};
+
+    #[test]
+    fn rows_include_hunk_headers() {
+        let l = DiffLine { kind: LineKind::Context, old_lineno: None, new_lineno: None, content: String::new(), no_newline: false };
+        let h = |n| Hunk { header: String::new(), old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: vec![l.clone(); n] };
+        let d = FileDiff { path: "f".into(), old_path: None, kind: ChangeKind::Modified, binary: false, truncated: false, hunks: vec![h(2), h(1)] };
+        assert_eq!(
+            diff_rows(&d),
+            vec![DiffRow::Hunk(0), DiffRow::Line(0, 0), DiffRow::Line(0, 1), DiffRow::Hunk(1), DiffRow::Line(1, 0)]
+        );
+    }
+}

@@ -1,0 +1,84 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::worker::Options;
+
+pub const MAX_RECENT: usize = 15;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub recent: Vec<PathBuf>,
+    pub open_tabs: Vec<PathBuf>,
+    pub active_tab: usize,
+    pub dark: bool,
+    pub zoom: f32,
+    pub context_lines: u32,
+    pub log_limit: usize,
+    pub highlight: bool,
+    pub show_command_log: bool,
+    pub pull_rebase: bool,
+    pub fetch_prune: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            recent: Vec::new(),
+            open_tabs: Vec::new(),
+            active_tab: 0,
+            dark: true,
+            zoom: 1.0,
+            context_lines: 3,
+            log_limit: 5000,
+            highlight: true,
+            show_command_log: false,
+            pull_rebase: false,
+            fetch_prune: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Moves `path` to the front of the recent list.
+    pub fn add_recent(&mut self, path: &Path) {
+        self.recent.retain(|p| p != path);
+        self.recent.insert(0, path.to_path_buf());
+        self.recent.truncate(MAX_RECENT);
+    }
+
+    pub fn worker_options(&self) -> Options {
+        Options {
+            log_limit: self.log_limit,
+            context_lines: self.context_lines,
+            dark: self.dark,
+            highlight: self.highlight,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_is_deduped_and_capped() {
+        let mut s = Settings::default();
+        for i in 0..20 {
+            s.add_recent(Path::new(&format!("/r{i}")));
+        }
+        assert_eq!(s.recent.len(), MAX_RECENT);
+        assert_eq!(s.recent[0], PathBuf::from("/r19"));
+        s.add_recent(Path::new("/r10"));
+        assert_eq!(s.recent[0], PathBuf::from("/r10"));
+        assert_eq!(s.recent.iter().filter(|p| p.as_path() == Path::new("/r10")).count(), 1);
+    }
+
+    #[test]
+    fn deserializes_missing_fields_with_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"dark": false}"#).unwrap();
+        assert!(!s.dark);
+        assert_eq!(s.context_lines, 3);
+    }
+}

@@ -1,0 +1,376 @@
+//! Commit history with graph, and the selected commit's details.
+
+use egui::{Color32, Painter, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2};
+use egui_extras::{Column, TableBuilder};
+use oxigit_core::Op;
+use oxigit_core::graph::{GraphRow, Segment};
+use oxigit_core::model::{CommitInfo, RefKind, RefLabel, ResetMode};
+
+use crate::dialogs::Dialog;
+use crate::settings::Settings;
+use crate::tab::{Action, CommitDetail, RepoTab};
+use crate::theme;
+use crate::util;
+use crate::views::diff::{self, DiffMode};
+
+const LANE_W: f32 = 14.0;
+const MAX_LANES: usize = 24;
+const ROW_H: f32 = 24.0;
+
+pub fn paint_graph_row(painter: &Painter, rect: Rect, row: &GraphRow, is_head: bool) {
+    let x = |c: usize| rect.left() + LANE_W * (c.min(MAX_LANES) as f32 + 0.5);
+    let (top, mid, bottom) = (rect.top(), rect.center().y, rect.bottom());
+    for l in &row.lines {
+        let stroke = Stroke::new(2.0, theme::lane(l.color));
+        let (a, b): (Pos2, Pos2) = match l.segment {
+            Segment::Full => (pos2(x(l.from), top), pos2(x(l.from), bottom)),
+            Segment::Upper => (pos2(x(l.from), top), pos2(x(l.to), mid)),
+            Segment::Lower => (pos2(x(l.from), mid), pos2(x(l.to), bottom)),
+        };
+        if a.x == b.x {
+            painter.line_segment([a, b], stroke);
+        } else {
+            // smooth curve between lanes
+            let c1 = pos2(a.x, (a.y + b.y) / 2.0);
+            let c2 = pos2(b.x, (a.y + b.y) / 2.0);
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke([a, c1, c2, b], false, Color32::TRANSPARENT, stroke));
+        }
+    }
+    let c = pos2(x(row.node_col), mid);
+    let color = theme::lane(row.node_color);
+    if is_head {
+        painter.circle(c, 5.0, painter.ctx().global_style().visuals.panel_fill, Stroke::new(2.5, color));
+    } else {
+        painter.circle_filled(c, 4.5, color);
+    }
+}
+
+pub fn ref_badge(ui: &mut Ui, label: &RefLabel) {
+    let (bg, prefix) = match label.kind {
+        RefKind::LocalBranch => (Color32::from_rgb(0x2B, 0x6C, 0xB0), ""),
+        RefKind::RemoteBranch => (Color32::from_rgb(0x55, 0x5F, 0x6E), ""),
+        RefKind::Tag => (Color32::from_rgb(0x8A, 0x6A, 0x10), "🏷 "),
+        RefKind::Head => (Color32::from_rgb(0xA0, 0x40, 0x40), ""),
+    };
+    let mut text = RichText::new(format!("{prefix}{}", label.name)).color(Color32::WHITE).background_color(bg).small();
+    if label.is_head {
+        text = text.strong();
+    }
+    ui.label(text);
+}
+
+fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut Vec<Action>) {
+    let mut push = |a: Action, ui: &mut Ui| {
+        actions.push(a);
+        ui.close();
+    };
+    for l in labels.iter().filter(|l| l.kind == RefKind::LocalBranch && !l.is_head) {
+        if ui.button(format!("Checkout {}", l.name)).clicked() {
+            push(Action::Checkout(l.name.clone()), ui);
+        }
+    }
+    if ui.button("Checkout this commit (detached)").clicked() {
+        push(Action::Checkout(c.id.clone()), ui);
+    }
+    if ui.button("Create branch here…").clicked() {
+        push(
+            Action::Dialog(Dialog::CreateBranch {
+                start: Some(c.id.clone()),
+                start_label: format!("{} {}", c.short_id, c.summary),
+                name: String::new(),
+                checkout: true,
+            }),
+            ui,
+        );
+    }
+    if ui.button("Create tag here…").clicked() {
+        push(
+            Action::Dialog(Dialog::CreateTag {
+                target: c.id.clone(),
+                label: c.short_id.clone(),
+                name: String::new(),
+                message: String::new(),
+            }),
+            ui,
+        );
+    }
+    ui.separator();
+    if ui.button("Merge into current branch…").clicked() {
+        push(Action::Dialog(Dialog::Merge { target: c.id.clone(), mode: Default::default() }), ui);
+    }
+    if ui.button("Rebase current branch onto this…").clicked() {
+        push(Action::Dialog(Dialog::Rebase { onto: c.id.clone(), autostash: true }), ui);
+    }
+    if ui.button("Interactive rebase: edit commits after this…").clicked() {
+        push(Action::StartInteractiveRebase { base: Some(c.id.clone()) }, ui);
+    }
+    if ui.button("Interactive rebase: edit from this commit…").clicked() {
+        push(Action::StartInteractiveRebase { base: c.parents.first().cloned() }, ui);
+    }
+    if ui.button("Cherry-pick").clicked() {
+        push(
+            Action::Dialog(Dialog::Confirm {
+                title: "Cherry-pick".into(),
+                message: format!("Apply {} \"{}\" on top of the current branch?", c.short_id, c.summary),
+                op: Op::CherryPick { commits: vec![c.id.clone()] },
+                danger: false,
+            }),
+            ui,
+        );
+    }
+    if ui.button("Revert").clicked() {
+        push(
+            Action::Dialog(Dialog::Confirm {
+                title: "Revert commit".into(),
+                message: format!("Create a new commit that undoes {} \"{}\"?", c.short_id, c.summary),
+                op: Op::Revert { commit: c.id.clone() },
+                danger: false,
+            }),
+            ui,
+        );
+    }
+    if ui.button("Reset current branch to here…").clicked() {
+        push(Action::Dialog(Dialog::Reset { target: c.id.clone(), label: c.short_id.clone(), mode: ResetMode::Mixed }), ui);
+    }
+    ui.separator();
+    if ui.button("Copy SHA").clicked() {
+        push(Action::Copy(c.id.clone()), ui);
+    }
+    if ui.button("Copy message").clicked() {
+        push(Action::Copy(c.message.clone()), ui);
+    }
+}
+
+pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec<Action>) {
+    egui::Panel::bottom("commit_detail").resizable(true).default_size(ui.available_height() * 0.45).min_size(120.0).show(ui, |ui| {
+        detail(ui, tab, settings, actions);
+    });
+    egui::CentralPanel::no_frame().show(ui, |ui| table(ui, tab, actions));
+}
+
+fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut tab.history_filter).hint_text("🔍 Search message, author or SHA").desired_width(320.0));
+        if !tab.history_filter.is_empty() && ui.small_button("✖").clicked() {
+            tab.history_filter.clear();
+        }
+        if let Some(log) = &tab.log {
+            ui.weak(format!("{} commits{}", log.commits.len(), if log.truncated { "+" } else { "" }));
+            if log.truncated && ui.small_button("Load more").clicked() {
+                actions.push(Action::LoadMore);
+            }
+        }
+    });
+    let Some(log) = &tab.log else {
+        ui.spinner();
+        return;
+    };
+    if log.commits.is_empty() {
+        ui.centered_and_justified(|ui| ui.weak("No commits yet"));
+        return;
+    }
+    let filtering = !tab.history_filter.trim().is_empty();
+    let visible: Vec<usize> = if filtering {
+        log.commits.iter().enumerate().filter(|(_, c)| util::commit_matches(c, &tab.history_filter)).map(|(i, _)| i).collect()
+    } else {
+        (0..log.commits.len()).collect()
+    };
+    let head = tab.snapshot.as_ref().and_then(|s| s.head.commit.clone());
+    let graph_w = if filtering {
+        LANE_W
+    } else {
+        let lanes = log.graph.iter().map(|r| r.width()).max().unwrap_or(1).min(MAX_LANES + 1);
+        LANE_W * lanes as f32 + 4.0
+    };
+    let now = util::now_secs();
+
+    let mut builder = TableBuilder::new(ui)
+        .id_salt("history")
+        .striped(true)
+        .resizable(true)
+        .sense(Sense::click())
+        .cell_margin(egui::Margin::symmetric(4, 0))
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .column(Column::exact(graph_w))
+        .column(Column::remainder().at_least(200.0).clip(true))
+        .column(Column::initial(150.0).at_least(60.0).clip(true))
+        .column(Column::initial(120.0).at_least(60.0).clip(true))
+        .column(Column::exact(64.0))
+        .auto_shrink([false, false]);
+    if tab.scroll_to_selected {
+        tab.scroll_to_selected = false;
+        if let Some(sel) = &tab.selected_commit
+            && let Some(pos) = visible.iter().position(|&i| &log.commits[i].id == sel)
+        {
+            builder = builder.scroll_to_row(pos, Some(egui::Align::Center));
+        }
+    }
+    let selected = tab.selected_commit.clone();
+    let empty = Vec::new();
+    builder
+        .header(20.0, |mut h| {
+            h.col(|ui| {
+                ui.strong("Graph");
+            });
+            h.col(|ui| {
+                ui.strong("Description");
+            });
+            h.col(|ui| {
+                ui.strong("Author");
+            });
+            h.col(|ui| {
+                ui.strong("Date");
+            });
+            h.col(|ui| {
+                ui.strong("SHA");
+            });
+        })
+        .body(|body| {
+            body.rows(ROW_H, visible.len(), |mut row| {
+                let idx = visible[row.index()];
+                let c = &log.commits[idx];
+                let labels = log.labels.get(&c.id).unwrap_or(&empty);
+                row.set_selected(selected.as_deref() == Some(c.id.as_str()));
+                row.col(|ui| {
+                    let rect = ui.max_rect();
+                    let rect = Rect::from_min_max(pos2(rect.left(), rect.top()), pos2(rect.right(), rect.top() + ROW_H));
+                    if filtering {
+                        ui.painter().circle_filled(pos2(rect.left() + LANE_W / 2.0, rect.center().y), 4.0, theme::lane(0));
+                    } else if let Some(g) = log.graph.get(idx) {
+                        paint_graph_row(ui.painter(), rect, g, head.as_deref() == Some(c.id.as_str()));
+                    }
+                });
+                row.col(|ui| {
+                    for l in labels {
+                        ref_badge(ui, l);
+                    }
+                    let mut t = RichText::new(&c.summary);
+                    if c.parents.len() > 1 {
+                        t = t.weak();
+                    }
+                    ui.add(egui::Label::new(t).truncate().selectable(false));
+                });
+                row.col(|ui| {
+                    ui.add(egui::Label::new(&c.author_name).truncate().selectable(false));
+                });
+                row.col(|ui| {
+                    ui.add(egui::Label::new(util::relative_time(now, c.author_time)).truncate().selectable(false))
+                        .on_hover_text(util::absolute_time(c.author_time, c.author_offset));
+                });
+                row.col(|ui| {
+                    ui.add(egui::Label::new(RichText::new(&c.short_id).monospace()).selectable(false));
+                });
+                let resp = row.response();
+                if resp.clicked() {
+                    actions.push(Action::SelectCommit(c.id.clone()));
+                }
+                if resp.double_clicked() {
+                    if let Some(b) = labels.iter().find(|l| l.kind == RefKind::LocalBranch && !l.is_head) {
+                        actions.push(Action::Checkout(b.name.clone()));
+                    }
+                }
+                resp.context_menu(|ui| commit_menu(ui, c, labels, actions));
+            });
+        });
+}
+
+fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec<Action>) {
+    let Some(sel) = &tab.selected_commit else {
+        ui.centered_and_justified(|ui| ui.weak("Select a commit to see its details"));
+        return;
+    };
+    let Some(CommitDetail { info, files, selected_file }) = &mut tab.commit_detail else {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.weak(format!("Loading {}", &sel[..sel.len().min(7)]));
+        });
+        return;
+    };
+    egui::Panel::left("commit_files").resizable(true).default_size(300.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(&info.summary).strong().size(15.0)).wrap());
+            ui.horizontal(|ui| {
+                ui.monospace(&info.short_id);
+                if ui.small_button("📋").on_hover_text("Copy SHA").clicked() {
+                    actions.push(Action::Copy(info.id.clone()));
+                }
+            });
+            ui.label(format!("{} <{}>", info.author_name, info.author_email));
+            ui.weak(util::absolute_time(info.author_time, info.author_offset));
+            if info.committer_name != info.author_name {
+                ui.weak(format!("Committed by {}", info.committer_name));
+            }
+            if !info.parents.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Parents:");
+                    for p in &info.parents {
+                        if ui.link(RichText::new(&p[..7.min(p.len())]).monospace()).clicked() {
+                            actions.push(Action::SelectCommit(p.clone()));
+                            tab.scroll_to_selected = true;
+                        }
+                    }
+                });
+            }
+            let body = info.message.trim_end().splitn(2, '\n').nth(1).unwrap_or("").trim();
+            if !body.is_empty() {
+                ui.separator();
+                ui.add(egui::Label::new(body).wrap());
+            }
+            ui.separator();
+            ui.strong(format!("{} file(s) changed", files.len()));
+            for (i, f) in files.iter().enumerate() {
+                let (a, r) = f.diff.added_removed();
+                let r = ui.horizontal(|ui| {
+                    ui.label(RichText::new(f.diff.kind.letter()).monospace().color(theme::kind_color(f.diff.kind)).strong());
+                    let resp = ui.add(egui::Button::selectable(*selected_file == i, f.diff.path.as_str()).truncate());
+                    ui.weak(format!("+{a} -{r}"));
+                    resp
+                });
+                if r.inner.clicked() {
+                    *selected_file = i;
+                }
+                r.inner.context_menu(|ui| {
+                    if ui.button("Checkout this version of the file").clicked() {
+                        actions.push(Action::Run(Op::CheckoutFileAt { rev: info.id.clone(), path: f.diff.path.clone() }));
+                        ui.close();
+                    }
+                    if ui.button("Copy path").clicked() {
+                        actions.push(Action::Copy(f.diff.path.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+    });
+    egui::CentralPanel::default_margins().show(ui, |ui| match files.get(*selected_file) {
+        Some(d) => {
+            let mut none = Default::default();
+            diff::show(ui, d, DiffMode::ReadOnly, &mut none, settings.dark, actions);
+        }
+        None => {
+            ui.weak("No file changes");
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxigit_core::graph::GraphLine;
+
+    #[test]
+    fn graph_painting_does_not_panic_on_wide_rows() {
+        let ctx = egui::Context::default();
+        let row = GraphRow {
+            node_col: 40,
+            node_color: 3,
+            lines: vec![GraphLine { segment: Segment::Lower, from: 40, to: 2, color: 1 }],
+        };
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(100.0, ROW_H));
+            paint_graph_row(ui.painter(), rect, &row, true);
+        });
+        // egui debug-asserts that texture deltas are consumed; we have no renderer here.
+        out.textures_delta.clear();
+    }
+}

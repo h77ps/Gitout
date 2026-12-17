@@ -1,0 +1,464 @@
+//! Left sidebar: views, branches, remotes, tags, stashes, worktrees.
+
+use egui::{RichText, Ui};
+use oxigit_core::Op;
+use oxigit_core::model::{BranchInfo, RepoSnapshot};
+
+use crate::dialogs::{Dialog, WorktreeMode};
+use crate::tab::{Action, RepoTab, View};
+use crate::theme;
+use crate::util::{local_name_for_remote, name_matches};
+
+fn section(ui: &mut Ui, id: &str, title: String, add: Option<(&str, Action)>, body: impl FnOnce(&mut Ui)) -> Option<Action> {
+    let mut clicked = None;
+    let id = ui.make_persistent_id(id);
+    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
+        .show_header(ui, |ui| {
+            ui.label(RichText::new(title).strong());
+            if let Some((tip, action)) = add {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("+").on_hover_text(tip).clicked() {
+                        clicked = Some(action);
+                    }
+                });
+            }
+        })
+        .body(body);
+    clicked
+}
+
+fn confirm(title: &str, message: String, op: Op, danger: bool) -> Action {
+    Action::Dialog(Dialog::Confirm { title: title.into(), message, op, danger })
+}
+
+fn new_branch_dialog(start: Option<String>, label: String) -> Action {
+    Action::Dialog(Dialog::CreateBranch { start, start_label: label, name: String::new(), checkout: true })
+}
+
+pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
+    let changes = tab.snapshot.as_ref().map(|s| s.status.staged.len() + s.status.unstaged.len() + s.status.conflicted.len()).unwrap_or(0);
+    ui.add_space(4.0);
+    let changes_label = if changes > 0 { format!("📝 Changes ({changes})") } else { "📝 Changes".into() };
+    if ui.add(egui::Button::selectable(tab.view == View::Changes, changes_label).min_size(egui::vec2(ui.available_width(), 0.0))).clicked() {
+        actions.push(Action::ShowView(View::Changes));
+    }
+    if ui.add(egui::Button::selectable(tab.view == View::History, "🕘 History").min_size(egui::vec2(ui.available_width(), 0.0))).clicked() {
+        actions.push(Action::ShowView(View::History));
+    }
+    ui.separator();
+    ui.add(egui::TextEdit::singleline(&mut tab.sidebar_filter).hint_text("Filter…").desired_width(f32::INFINITY));
+    ui.add_space(4.0);
+    let Some(snap) = &tab.snapshot else {
+        ui.spinner();
+        return;
+    };
+    let filter = tab.sidebar_filter.clone();
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        branches(ui, snap, &filter, actions);
+        remotes(ui, snap, &filter, actions);
+        tags(ui, snap, &filter, actions);
+        stashes(ui, snap, &filter, actions);
+        worktrees(ui, snap, &filter, actions);
+    });
+}
+
+fn select_commit(id: &str, actions: &mut Vec<Action>) {
+    actions.push(Action::SelectCommit(id.to_string()));
+    actions.push(Action::ShowView(View::History));
+    actions.push(Action::ScrollToSelected);
+}
+
+fn branches(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+    let add = ("New branch from HEAD", new_branch_dialog(None, "HEAD".into()));
+    let current = snap.head.branch.clone().unwrap_or_else(|| "HEAD".into());
+    if let Some(a) = section(ui, "sb_branches", format!("Branches ({})", snap.branches.len()), Some(add), |ui| {
+        if snap.head.detached {
+            ui.label(RichText::new("➤ HEAD (detached)").color(theme::WARNING));
+        }
+        for b in snap.branches.iter().filter(|b| name_matches(&b.name, filter)) {
+            let mut text = RichText::new(format!("{} {}", if b.is_head { "➤" } else { "  " }, b.name));
+            if b.is_head {
+                text = text.strong();
+            }
+            let r = ui.horizontal(|ui| {
+                let r = ui.add(egui::Button::selectable(false, text).truncate());
+                if b.ahead > 0 {
+                    ui.label(RichText::new(format!("↑{}", b.ahead)).small().color(theme::SUCCESS));
+                }
+                if b.behind > 0 {
+                    ui.label(RichText::new(format!("↓{}", b.behind)).small().color(theme::WARNING));
+                }
+                r
+            });
+            let r = r.inner.on_hover_text(branch_tooltip(b));
+            if r.clicked() {
+                select_commit(&b.target, actions);
+            }
+            if r.double_clicked() && !b.is_head {
+                actions.push(Action::Checkout(b.name.clone()));
+            }
+            r.context_menu(|ui| branch_menu(ui, b, &current, snap, actions));
+        }
+    }) {
+        actions.push(a);
+    }
+}
+
+fn branch_tooltip(b: &BranchInfo) -> String {
+    let mut s = format!("{}\n{}", b.name, b.summary);
+    if let Some(u) = &b.upstream {
+        s += &format!("\nTracking {u} (ahead {}, behind {})", b.ahead, b.behind);
+    }
+    s
+}
+
+fn branch_menu(ui: &mut Ui, b: &BranchInfo, current: &str, snap: &RepoSnapshot, actions: &mut Vec<Action>) {
+    let mut push = |a: Action, ui: &mut Ui| {
+        actions.push(a);
+        ui.close();
+    };
+    if !b.is_head {
+        if ui.button(format!("Checkout {}", b.name)).clicked() {
+            push(Action::Checkout(b.name.clone()), ui);
+        }
+        if ui.button(format!("Merge {} into {current}…", b.name)).clicked() {
+            push(Action::Dialog(Dialog::Merge { target: b.name.clone(), mode: Default::default() }), ui);
+        }
+        if ui.button(format!("Rebase {current} onto {}…", b.name)).clicked() {
+            push(Action::Dialog(Dialog::Rebase { onto: b.name.clone(), autostash: true }), ui);
+        }
+        if ui.button(format!("Interactive rebase {current} onto {}…", b.name)).clicked() {
+            push(Action::StartInteractiveRebase { base: Some(b.name.clone()) }, ui);
+        }
+        ui.separator();
+    }
+    if ui.button("New branch from here…").clicked() {
+        push(new_branch_dialog(Some(b.name.clone()), b.name.clone()), ui);
+    }
+    if ui.button("Rename…").clicked() {
+        push(Action::Dialog(Dialog::RenameBranch { old: b.name.clone(), new: b.name.clone() }), ui);
+    }
+    if !b.is_head && ui.button("Delete…").clicked() {
+        push(Action::Dialog(Dialog::DeleteBranch { name: b.name.clone(), force: false }), ui);
+    }
+    ui.separator();
+    if !snap.remotes.is_empty() && ui.button("Push…").clicked() {
+        let (remote, _) = upstream_parts(b, snap);
+        push(
+            Action::Dialog(Dialog::Push {
+                remote,
+                branch: b.name.clone(),
+                set_upstream: b.upstream.is_none(),
+                force_with_lease: false,
+            }),
+            ui,
+        );
+    }
+    if !snap.remotes.is_empty() && ui.button("Set upstream…").clicked() {
+        push(Action::Dialog(Dialog::SetUpstream { branch: b.name.clone(), upstream: b.upstream.clone().unwrap_or_default() }), ui);
+    }
+    if ui.button("Copy name").clicked() {
+        push(Action::Copy(b.name.clone()), ui);
+    }
+}
+
+/// Remote name for pushing a branch: its upstream's remote, or the first remote.
+pub fn upstream_parts(b: &BranchInfo, snap: &RepoSnapshot) -> (String, String) {
+    if let Some(u) = &b.upstream
+        && let Some(r) = snap.remotes.iter().filter(|r| u.starts_with(&format!("{}/", r.name))).max_by_key(|r| r.name.len())
+    {
+        return (r.name.clone(), u[r.name.len() + 1..].to_string());
+    }
+    let remote = snap.remotes.iter().find(|r| r.name == "origin").or(snap.remotes.first()).map(|r| r.name.clone()).unwrap_or_default();
+    (remote, b.name.clone())
+}
+
+fn remotes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+    let add = ("Add remote", Action::Dialog(Dialog::AddRemote { name: String::new(), url: String::new() }));
+    let names: Vec<String> = snap.remotes.iter().map(|r| r.name.clone()).collect();
+    let current = snap.head.branch.clone().unwrap_or_else(|| "HEAD".into());
+    if let Some(a) = section(ui, "sb_remotes", format!("Remotes ({})", snap.remotes.len()), Some(add), |ui| {
+        for remote in &snap.remotes {
+            let id = ui.make_persistent_id(("remote", &remote.name));
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+                .show_header(ui, |ui| {
+                    let r = ui.add(egui::Label::new(RichText::new(format!("☁ {}", remote.name))).sense(egui::Sense::click()));
+                    let r = r.on_hover_text(&remote.url);
+                    r.context_menu(|ui| {
+                        if ui.button("Fetch").clicked() {
+                            actions.push(Action::Run(Op::Fetch { remote: Some(remote.name.clone()), prune: true }));
+                            ui.close();
+                        }
+                        if ui.button("Rename…").clicked() {
+                            actions.push(Action::Dialog(Dialog::RenameRemote { old: remote.name.clone(), new: remote.name.clone() }));
+                            ui.close();
+                        }
+                        if ui.button("Remove…").clicked() {
+                            actions.push(confirm(
+                                "Remove remote",
+                                format!("Remove remote {} and its remote-tracking branches?", remote.name),
+                                Op::RemoveRemote { name: remote.name.clone() },
+                                true,
+                            ));
+                            ui.close();
+                        }
+                        if ui.button("Copy URL").clicked() {
+                            actions.push(Action::Copy(remote.url.clone()));
+                            ui.close();
+                        }
+                    });
+                })
+                .body(|ui| {
+                    for b in remote.branches.iter().filter(|b| name_matches(&b.name, filter)) {
+                        let short = b.name.strip_prefix(&format!("{}/", remote.name)).unwrap_or(&b.name).to_string();
+                        let r = ui.add(egui::Button::selectable(false, short.as_str()).truncate()).on_hover_text(&b.summary);
+                        let local = local_name_for_remote(&b.name, &names);
+                        let checkout = Action::Dialog(Dialog::CheckoutRemote { remote_branch: b.name.clone(), local_name: local.clone() });
+                        if r.clicked() {
+                            select_commit(&b.target, actions);
+                        }
+                        if r.double_clicked() {
+                            actions.push(checkout.clone());
+                        }
+                        r.context_menu(|ui| {
+                            if ui.button("Checkout as local branch…").clicked() {
+                                actions.push(checkout.clone());
+                                ui.close();
+                            }
+                            if ui.button(format!("Merge into {current}…")).clicked() {
+                                actions.push(Action::Dialog(Dialog::Merge { target: b.name.clone(), mode: Default::default() }));
+                                ui.close();
+                            }
+                            if ui.button(format!("Rebase {current} onto this…")).clicked() {
+                                actions.push(Action::Dialog(Dialog::Rebase { onto: b.name.clone(), autostash: true }));
+                                ui.close();
+                            }
+                            if ui.button("New branch from here…").clicked() {
+                                actions.push(new_branch_dialog(Some(b.name.clone()), b.name.clone()));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button("Delete on remote…").clicked() {
+                                actions.push(confirm(
+                                    "Delete remote branch",
+                                    format!("Delete branch {short} on remote {}?", remote.name),
+                                    Op::DeleteRemoteBranch { remote: remote.name.clone(), branch: short.clone() },
+                                    true,
+                                ));
+                                ui.close();
+                            }
+                            if ui.button("Copy name").clicked() {
+                                actions.push(Action::Copy(b.name.clone()));
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+        }
+    }) {
+        actions.push(a);
+    }
+}
+
+fn tags(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+    let add = (
+        "Tag HEAD",
+        Action::Dialog(Dialog::CreateTag { target: "HEAD".into(), label: "HEAD".into(), name: String::new(), message: String::new() }),
+    );
+    if let Some(a) = section(ui, "sb_tags", format!("Tags ({})", snap.tags.len()), Some(add), |ui| {
+        for t in snap.tags.iter().rev().filter(|t| name_matches(&t.name, filter)) {
+            let r = ui.add(egui::Button::selectable(false, format!("🏷 {}", t.name)).truncate());
+            let r = match &t.message {
+                Some(m) => r.on_hover_text(m),
+                None => r,
+            };
+            if r.clicked() {
+                select_commit(&t.target, actions);
+            }
+            r.context_menu(|ui| {
+                if ui.button("Checkout (detached)").clicked() {
+                    actions.push(Action::Checkout(t.name.clone()));
+                    ui.close();
+                }
+                if ui.button("New branch from tag…").clicked() {
+                    actions.push(new_branch_dialog(Some(t.name.clone()), t.name.clone()));
+                    ui.close();
+                }
+                for r in &snap.remotes {
+                    if ui.button(format!("Push to {}", r.name)).clicked() {
+                        actions.push(Action::Run(Op::PushTag { remote: r.name.clone(), name: t.name.clone() }));
+                        ui.close();
+                    }
+                }
+                if ui.button("Delete…").clicked() {
+                    actions.push(confirm("Delete tag", format!("Delete local tag {}?", t.name), Op::DeleteTag { name: t.name.clone() }, true));
+                    ui.close();
+                }
+                if ui.button("Copy name").clicked() {
+                    actions.push(Action::Copy(t.name.clone()));
+                    ui.close();
+                }
+            });
+        }
+    }) {
+        actions.push(a);
+    }
+}
+
+fn stashes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+    let add = (
+        "Stash changes",
+        Action::Dialog(Dialog::Stash { message: String::new(), include_untracked: true, keep_index: false }),
+    );
+    if let Some(a) = section(ui, "sb_stashes", format!("Stashes ({})", snap.stashes.len()), Some(add), |ui| {
+        for s in snap.stashes.iter().filter(|s| name_matches(&s.message, filter)) {
+            let r = ui.add(egui::Button::selectable(false, format!("📦 {}", s.message)).truncate()).on_hover_text(format!("stash@{{{}}}", s.index));
+            if r.clicked() {
+                actions.push(Action::SelectCommit(s.id.clone()));
+                actions.push(Action::ShowView(View::History));
+            }
+            r.context_menu(|ui| {
+                if ui.button("Apply").clicked() {
+                    actions.push(Action::Run(Op::StashApply { index: s.index }));
+                    ui.close();
+                }
+                if ui.button("Pop").clicked() {
+                    actions.push(Action::Run(Op::StashPop { index: s.index }));
+                    ui.close();
+                }
+                if ui.button("Drop…").clicked() {
+                    actions.push(confirm("Drop stash", format!("Drop \"{}\"? This cannot be undone.", s.message), Op::StashDrop { index: s.index }, true));
+                    ui.close();
+                }
+            });
+        }
+    }) {
+        actions.push(a);
+    }
+}
+
+fn worktrees(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+    let default_path = snap
+        .workdir
+        .parent()
+        .map(|p| p.join(format!("{}-wt", snap.workdir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let add = (
+        "Add worktree",
+        Action::Dialog(Dialog::AddWorktree { path: default_path, mode: WorktreeMode::NewBranch, branch: String::new(), start: String::new() }),
+    );
+    if let Some(a) = section(ui, "sb_worktrees", format!("Worktrees ({})", snap.worktrees.len()), Some(add), |ui| {
+        for w in snap.worktrees.iter() {
+            let path = w.path.display().to_string();
+            let label = match (&w.branch, w.detached) {
+                (Some(b), _) => b.clone(),
+                (None, true) => format!("detached {}", w.head.as_deref().map(|h| &h[..7.min(h.len())]).unwrap_or("")),
+                _ => "(bare)".into(),
+            };
+            if !name_matches(&label, filter) && !name_matches(&path, filter) {
+                continue;
+            }
+            let mut text = RichText::new(format!("{} {label}", if w.is_current { "➤" } else { "🌲" }));
+            if w.is_current {
+                text = text.strong();
+            }
+            if w.prunable.is_some() {
+                text = text.color(theme::ERROR);
+            }
+            let r = ui.horizontal(|ui| {
+                let r = ui.add(egui::Button::selectable(false, text).truncate());
+                if w.locked.is_some() {
+                    ui.label("🔒");
+                }
+                if w.is_main {
+                    ui.weak("main");
+                }
+                r
+            });
+            let mut tip = path.clone();
+            if let Some(l) = &w.locked {
+                tip += &format!("\nLocked: {l}");
+            }
+            if let Some(p) = &w.prunable {
+                tip += &format!("\nPrunable: {p}");
+            }
+            let r = r.inner.on_hover_text(tip);
+            if r.double_clicked() && !w.is_current && w.prunable.is_none() {
+                actions.push(Action::OpenRepo(w.path.clone()));
+            }
+            r.context_menu(|ui| {
+                if !w.is_current && w.prunable.is_none() && ui.button("Open in new tab").clicked() {
+                    actions.push(Action::OpenRepo(w.path.clone()));
+                    ui.close();
+                }
+                if !w.is_main {
+                    if w.locked.is_some() {
+                        if ui.button("Unlock").clicked() {
+                            actions.push(Action::Run(Op::UnlockWorktree { path: w.path.clone() }));
+                            ui.close();
+                        }
+                    } else if ui.button("Lock…").clicked() {
+                        actions.push(Action::Dialog(Dialog::LockWorktree { path: w.path.clone(), reason: String::new() }));
+                        ui.close();
+                    }
+                    if !w.is_current && ui.button("Remove…").clicked() {
+                        actions.push(Action::Dialog(Dialog::RemoveWorktree { path: w.path.clone(), force: false }));
+                        ui.close();
+                    }
+                }
+                if ui.button("Prune stale worktrees").clicked() {
+                    actions.push(Action::Run(Op::PruneWorktrees));
+                    ui.close();
+                }
+                if ui.button("Copy path").clicked() {
+                    actions.push(Action::Copy(path.clone()));
+                    ui.close();
+                }
+            });
+        }
+    }) {
+        actions.push(a);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxigit_core::model::{HeadInfo, RemoteInfo, RepoState, WorkingStatus};
+
+    fn snap(remotes: &[&str]) -> RepoSnapshot {
+        RepoSnapshot {
+            workdir: "/r".into(),
+            head: HeadInfo::default(),
+            state: RepoState::Clean,
+            status: WorkingStatus::default(),
+            branches: vec![],
+            remotes: remotes.iter().map(|r| RemoteInfo { name: r.to_string(), url: String::new(), branches: vec![] }).collect(),
+            tags: vec![],
+            stashes: vec![],
+            worktrees: vec![],
+        }
+    }
+
+    fn branch(upstream: Option<&str>) -> BranchInfo {
+        BranchInfo {
+            name: "feat".into(),
+            full_ref: String::new(),
+            is_head: true,
+            upstream: upstream.map(str::to_string),
+            ahead: 0,
+            behind: 0,
+            target: String::new(),
+            summary: String::new(),
+        }
+    }
+
+    #[test]
+    fn push_target_uses_upstream_or_origin() {
+        assert_eq!(upstream_parts(&branch(Some("up/stream/x")), &snap(&["origin", "up/stream"])), ("up/stream".into(), "x".into()));
+        assert_eq!(upstream_parts(&branch(None), &snap(&["fork", "origin"])), ("origin".into(), "feat".into()));
+        assert_eq!(upstream_parts(&branch(None), &snap(&["fork"])), ("fork".into(), "feat".into()));
+        assert_eq!(upstream_parts(&branch(None), &snap(&[])), (String::new(), "feat".into()));
+    }
+}

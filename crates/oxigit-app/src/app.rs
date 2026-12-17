@@ -1,0 +1,598 @@
+//! Top-level application: menu, repository tabs, global dialogs, toasts.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, unbounded};
+use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui};
+
+use crate::dialogs::{self, DialogOutcome};
+use crate::settings::Settings;
+use crate::tab::{RepoTab, Toast, ToastKind, View, clean_error};
+use crate::theme;
+use crate::views::{self, rebase::EditorOutcome};
+use crate::worker::Request;
+
+const SETTINGS_KEY: &str = "oxigit_settings";
+
+enum GlobalDialog {
+    Clone { url: String, dest: String },
+    Init { path: String },
+}
+
+enum CloneMsg {
+    Progress(String),
+    Done(Result<PathBuf, String>),
+}
+
+struct CloneJob {
+    rx: Receiver<CloneMsg>,
+    progress: String,
+}
+
+pub struct OxigitApp {
+    settings: Settings,
+    tabs: Vec<RepoTab>,
+    active: usize,
+    git_version: Result<String, String>,
+    toasts: Vec<(Toast, Instant)>,
+    global: Option<GlobalDialog>,
+    clone_job: Option<CloneJob>,
+    show_settings: bool,
+    show_about: bool,
+    applied: Option<(bool, f32)>,
+}
+
+impl OxigitApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Vec<PathBuf>) -> Self {
+        let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
+        let mut app = OxigitApp {
+            git_version: oxigit_core::git_version().map_err(|e| e.to_string()),
+            settings,
+            tabs: Vec::new(),
+            active: 0,
+            toasts: Vec::new(),
+            global: None,
+            clone_job: None,
+            show_settings: false,
+            show_about: false,
+            applied: None,
+        };
+        if app.git_version.is_ok() {
+            let mut paths = app.settings.open_tabs.clone();
+            paths.extend(open.iter().cloned());
+            for p in paths {
+                app.open_repo(&p, &cc.egui_ctx, false);
+            }
+            if open.is_empty() {
+                app.active = app.settings.active_tab.min(app.tabs.len().saturating_sub(1));
+            }
+        }
+        app
+    }
+
+    fn open_repo(&mut self, path: &Path, ctx: &egui::Context, report: bool) {
+        let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        if let Some(i) = self.tabs.iter().position(|t| t.path.canonicalize().ok().as_ref() == Some(&canon) || t.path == path) {
+            self.active = i;
+            return;
+        }
+        match RepoTab::open(path.to_path_buf(), &self.settings, ctx) {
+            Ok(tab) => {
+                self.settings.add_recent(&tab.path);
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+            }
+            Err(e) => {
+                if report {
+                    self.toast(Toast::error(format!("Cannot open {}:\n{}", path.display(), clean_error(&e))));
+                }
+                self.settings.recent.retain(|p| p != path);
+            }
+        }
+    }
+
+    fn toast(&mut self, t: Toast) {
+        self.toasts.push((t, Instant::now()));
+    }
+
+    fn close_tab(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            self.tabs.remove(i);
+            if self.active >= self.tabs.len() {
+                self.active = self.tabs.len().saturating_sub(1);
+            }
+        }
+    }
+
+    fn apply_style(&mut self, ctx: &egui::Context) {
+        let want = (self.settings.dark, self.settings.zoom);
+        if self.applied != Some(want) {
+            ctx.set_theme(if self.settings.dark { egui::Theme::Dark } else { egui::Theme::Light });
+            ctx.set_zoom_factor(self.settings.zoom.clamp(0.5, 3.0));
+            self.applied = Some(want);
+        }
+    }
+
+    fn pick_and_open(&mut self, ctx: &egui::Context) {
+        if let Some(p) = rfd::FileDialog::new().set_title("Open repository").pick_folder() {
+            self.open_repo(&p, ctx, true);
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::O))) {
+            self.pick_and_open(ctx);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::W))) {
+            self.close_tab(self.active);
+        }
+        let refresh = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5) || i.consume_shortcut(&cmd(Key::R)));
+        let to_changes = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num1)));
+        let to_history = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num2)));
+        let next_tab = ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
+        if next_tab && !self.tabs.is_empty() {
+            self.active = (self.active + 1) % self.tabs.len();
+        }
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            if refresh {
+                tab.send(Request::Refresh);
+            }
+            if to_changes {
+                tab.view = View::Changes;
+            }
+            if to_history {
+                tab.view = View::History;
+            }
+        }
+    }
+
+    fn menu(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("Repository", |ui| {
+                if ui.button("Open…  (Ctrl+O)").clicked() {
+                    ui.close();
+                    self.pick_and_open(&ctx);
+                }
+                if ui.button("Clone…").clicked() {
+                    ui.close();
+                    self.global = Some(GlobalDialog::Clone { url: String::new(), dest: String::new() });
+                }
+                if ui.button("Init new…").clicked() {
+                    ui.close();
+                    self.global = Some(GlobalDialog::Init { path: String::new() });
+                }
+                ui.menu_button("Recent", |ui| {
+                    if self.settings.recent.is_empty() {
+                        ui.weak("No recent repositories");
+                    }
+                    for p in self.settings.recent.clone() {
+                        if ui.button(p.display().to_string()).clicked() {
+                            ui.close();
+                            self.open_repo(&p, &ctx, true);
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.add_enabled(!self.tabs.is_empty(), egui::Button::new("Close tab  (Ctrl+W)")).clicked() {
+                    ui.close();
+                    self.close_tab(self.active);
+                }
+                if ui.button("Quit").clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("View", |ui| {
+                if let Some(tab) = self.tabs.get_mut(self.active) {
+                    if ui.button("Changes  (Ctrl+1)").clicked() {
+                        tab.view = View::Changes;
+                        ui.close();
+                    }
+                    if ui.button("History  (Ctrl+2)").clicked() {
+                        tab.view = View::History;
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+                ui.checkbox(&mut self.settings.show_command_log, "Command log");
+                if ui.checkbox(&mut self.settings.dark, "Dark theme").changed() {
+                    self.broadcast_options();
+                }
+                ui.separator();
+                if ui.button("Settings…").clicked() {
+                    self.show_settings = true;
+                    ui.close();
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                if ui.button("About Oxigit").clicked() {
+                    self.show_about = true;
+                    ui.close();
+                }
+            });
+        });
+    }
+
+    fn broadcast_options(&self) {
+        for t in &self.tabs {
+            t.send(Request::SetOptions(self.settings.worker_options()));
+        }
+    }
+
+    fn tab_strip(&mut self, ui: &mut Ui) {
+        let mut close = None;
+        ui.horizontal(|ui| {
+            for (i, t) in self.tabs.iter().enumerate() {
+                let label = match t.current_branch() {
+                    Some(b) => format!("{}  ⑂ {b}", t.name),
+                    None => t.name.clone(),
+                };
+                let r = ui.add(egui::Button::selectable(i == self.active, label)).on_hover_text(t.path.display().to_string());
+                if r.clicked() {
+                    self.active = i;
+                }
+                if r.middle_clicked() {
+                    close = Some(i);
+                }
+                if ui.small_button("✖").on_hover_text("Close").clicked() {
+                    close = Some(i);
+                }
+                ui.separator();
+            }
+            if ui.button("+").on_hover_text("Open repository").clicked() {
+                let ctx = ui.ctx().clone();
+                self.pick_and_open(&ctx);
+            }
+        });
+        if let Some(i) = close {
+            self.close_tab(i);
+        }
+    }
+
+    fn welcome(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.vertical_centered(|ui| {
+            ui.add_space(60.0);
+            ui.heading(RichText::new("Oxigit").size(32.0).strong());
+            ui.weak("A cross-platform Git client");
+            ui.add_space(20.0);
+            if let Err(e) = &self.git_version {
+                ui.colored_label(theme::ERROR, e);
+                ui.label("Install git (https://git-scm.com) and restart Oxigit.");
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.add_space((ui.available_width() - 330.0).max(0.0) / 2.0);
+                if ui.button("📂 Open repository…").clicked() {
+                    self.pick_and_open(&ctx);
+                }
+                if ui.button("⬇ Clone…").clicked() {
+                    self.global = Some(GlobalDialog::Clone { url: String::new(), dest: String::new() });
+                }
+                if ui.button("✚ Init…").clicked() {
+                    self.global = Some(GlobalDialog::Init { path: String::new() });
+                }
+            });
+            ui.add_space(24.0);
+            if !self.settings.recent.is_empty() {
+                ui.strong("Recent repositories");
+                for p in self.settings.recent.clone() {
+                    if ui.link(p.display().to_string()).clicked() {
+                        self.open_repo(&p, &ctx, true);
+                    }
+                }
+            }
+        });
+    }
+
+    fn global_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.global else { return };
+        let mut close = false;
+        let mut open: Option<PathBuf> = None;
+        let mut start_clone: Option<(String, PathBuf)> = None;
+        let mut error: Option<String> = None;
+        let cloning = self.clone_job.is_some();
+        let resp = egui::Modal::new(egui::Id::new("global_dialog")).show(ctx, |ui| {
+            ui.set_width(480.0);
+            match dialog {
+                GlobalDialog::Clone { url, dest } => {
+                    ui.heading("Clone repository");
+                    ui.label("URL");
+                    ui.add(egui::TextEdit::singleline(url).hint_text("https://github.com/user/repo.git").desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        ui.label("Destination folder");
+                        if ui.button("Browse…").clicked()
+                            && let Some(p) = rfd::FileDialog::new().pick_folder()
+                        {
+                            let name = repo_name_from_url(url);
+                            *dest = p.join(name).to_string_lossy().into_owned();
+                        }
+                    });
+                    ui.add(egui::TextEdit::singleline(dest).desired_width(f32::INFINITY));
+                    if let Some(job) = &self.clone_job {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.add(egui::Label::new(&job.progress).truncate());
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!cloning, egui::Button::new("Clone")).clicked() {
+                            if url.trim().is_empty() || dest.trim().is_empty() {
+                                error = Some("URL and destination are required".into());
+                            } else {
+                                start_clone = Some((url.trim().to_string(), PathBuf::from(dest.trim())));
+                            }
+                        }
+                        if ui.add_enabled(!cloning, egui::Button::new("Cancel")).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                GlobalDialog::Init { path } => {
+                    ui.heading("Create new repository");
+                    ui.horizontal(|ui| {
+                        ui.label("Folder");
+                        if ui.button("Browse…").clicked()
+                            && let Some(p) = rfd::FileDialog::new().pick_folder()
+                        {
+                            *path = p.to_string_lossy().into_owned();
+                        }
+                    });
+                    ui.add(egui::TextEdit::singleline(path).desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        if ui.button("Create").clicked() {
+                            match oxigit_core::ops::init(Path::new(path.trim())) {
+                                Ok(r) => {
+                                    open = Some(r.workdir().to_path_buf());
+                                    close = true;
+                                }
+                                Err(e) => error = Some(e.to_string()),
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+            }
+        });
+        if resp.should_close() && !cloning {
+            close = true;
+        }
+        if let Some((url, dest)) = start_clone {
+            let (tx, rx) = unbounded();
+            let c = ctx.clone();
+            std::thread::spawn(move || {
+                let tx2 = tx.clone();
+                let c2 = c.clone();
+                let r = oxigit_core::ops::clone(&url, &dest, &mut |l| {
+                    let _ = tx2.send(CloneMsg::Progress(l.to_string()));
+                    c2.request_repaint();
+                });
+                let _ = tx.send(CloneMsg::Done(r.map(|r| r.workdir().to_path_buf()).map_err(|e| e.to_string())));
+                c.request_repaint();
+            });
+            self.clone_job = Some(CloneJob { rx, progress: "Starting…".into() });
+        }
+        if let Some(e) = error {
+            self.toast(Toast::error(e));
+        }
+        if close {
+            self.global = None;
+        }
+        if let Some(p) = open {
+            self.open_repo(&p, ctx, true);
+        }
+    }
+
+    fn poll_clone(&mut self, ctx: &egui::Context) {
+        let Some(job) = &mut self.clone_job else { return };
+        let mut done = None;
+        for m in job.rx.try_iter() {
+            match m {
+                CloneMsg::Progress(p) => job.progress = p,
+                CloneMsg::Done(r) => done = Some(r),
+            }
+        }
+        if let Some(r) = done {
+            self.clone_job = None;
+            match r {
+                Ok(p) => {
+                    self.global = None;
+                    self.toast(Toast::success(format!("Cloned into {}", p.display())));
+                    self.open_repo(&p, ctx, true);
+                }
+                Err(e) => self.toast(Toast::error(format!("Clone failed:\n{}", clean_error(&e)))),
+            }
+        }
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.show_settings {
+            return;
+        }
+        let before = self.settings.clone();
+        let mut open = true;
+        egui::Window::new("Settings").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+            egui::Grid::new("settings_grid").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                ui.label("Theme");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut self.settings.dark, true, "Dark");
+                    ui.radio_value(&mut self.settings.dark, false, "Light");
+                });
+                ui.end_row();
+                ui.label("UI scale");
+                ui.add(egui::Slider::new(&mut self.settings.zoom, 0.6..=2.5).step_by(0.05));
+                ui.end_row();
+                ui.label("Diff context lines");
+                ui.add(egui::Slider::new(&mut self.settings.context_lines, 0..=20));
+                ui.end_row();
+                ui.label("Syntax highlighting");
+                ui.checkbox(&mut self.settings.highlight, "");
+                ui.end_row();
+                ui.label("History limit");
+                ui.add(egui::DragValue::new(&mut self.settings.log_limit).range(100..=200_000).speed(100));
+                ui.end_row();
+                ui.label("Pull uses rebase");
+                ui.checkbox(&mut self.settings.pull_rebase, "");
+                ui.end_row();
+                ui.label("Prune on fetch");
+                ui.checkbox(&mut self.settings.fetch_prune, "");
+                ui.end_row();
+            });
+        });
+        self.show_settings = open;
+        if before.worker_options() != self.settings.worker_options() {
+            self.broadcast_options();
+        }
+    }
+
+    fn about_window(&mut self, ctx: &egui::Context) {
+        if !self.show_about {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("About Oxigit").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.heading(format!("Oxigit {}", env!("CARGO_PKG_VERSION")));
+            ui.label("A cross-platform Git client written in Rust with egui.");
+            match &self.git_version {
+                Ok(v) => ui.label(v),
+                Err(e) => ui.colored_label(theme::ERROR, e),
+            };
+        });
+        self.show_about = open;
+    }
+
+    fn toasts_ui(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        self.toasts.retain(|(t, at)| {
+            let life = if t.kind == ToastKind::Error { Duration::from_secs(12) } else { Duration::from_secs(4) };
+            now.duration_since(*at) < life
+        });
+        if self.toasts.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+        let mut dismiss = None;
+        egui::Area::new(egui::Id::new("toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                for (i, (t, _)) in self.toasts.iter().enumerate() {
+                    let color = match t.kind {
+                        ToastKind::Error => theme::ERROR,
+                        ToastKind::Success => theme::SUCCESS,
+                        ToastKind::Info => ui.visuals().text_color(),
+                    };
+                    let r = egui::Frame::popup(ui.style())
+                        .stroke((1.0, color))
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(&t.text).color(color)).wrap());
+                        })
+                        .response
+                        .interact(egui::Sense::click())
+                        .on_hover_text("Click to dismiss");
+                    if r.clicked() {
+                        dismiss = Some(i);
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+        if let Some(i) = dismiss {
+            self.toasts.remove(i);
+        }
+    }
+}
+
+fn repo_name_from_url(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    let last = trimmed.rsplit(['/', ':', '\\']).next().unwrap_or("repo");
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    if name.is_empty() { "repo".into() } else { name.to_string() }
+}
+
+impl eframe::App for OxigitApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.apply_style(&ctx);
+        self.poll_clone(&ctx);
+        // Poll workers and collect cross-tab requests.
+        let mut to_open = Vec::new();
+        let mut toasts = Vec::new();
+        for t in &mut self.tabs {
+            t.poll();
+            toasts.append(&mut t.toasts);
+            to_open.append(&mut t.open_requests);
+        }
+        for t in toasts {
+            self.toast(t);
+        }
+        for p in to_open {
+            self.open_repo(&p, &ctx, true);
+        }
+        self.shortcuts(&ctx);
+
+        egui::Panel::top("menu_bar").show(ui, |ui| self.menu(ui));
+        if !self.tabs.is_empty() {
+            egui::Panel::top("tab_strip").show(ui, |ui| self.tab_strip(ui));
+        }
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            if self.tabs.is_empty() {
+                self.welcome(ui);
+                return;
+            }
+            let settings = self.settings.clone();
+            let tab = &mut self.tabs[self.active];
+            let actions = views::repo::show(ui, tab, &settings);
+            tab.apply(actions, &ctx, &settings);
+
+            if let Some(d) = &mut tab.dialog {
+                match dialogs::show(d, &ctx, tab.snapshot.as_ref()) {
+                    DialogOutcome::Open => {}
+                    DialogOutcome::Cancel => tab.dialog = None,
+                    DialogOutcome::Submit(a) => {
+                        tab.dialog = None;
+                        tab.apply(a, &ctx, &settings);
+                    }
+                }
+            }
+            if let Some(ed) = &mut tab.rebase_editor {
+                match views::rebase::show(ed, &ctx) {
+                    EditorOutcome::Open => {}
+                    EditorOutcome::Cancel => tab.rebase_editor = None,
+                    EditorOutcome::Start(a) => {
+                        tab.rebase_editor = None;
+                        tab.apply(vec![a], &ctx, &settings);
+                    }
+                }
+            }
+        });
+        self.global_dialog(&ctx);
+        self.settings_window(&ctx);
+        self.about_window(&ctx);
+        self.toasts_ui(&ctx);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.settings.open_tabs = self.tabs.iter().map(|t| t.path.clone()).collect();
+        self.settings.active_tab = self.active;
+        eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repo_name_from_url;
+
+    #[test]
+    fn repo_names() {
+        assert_eq!(repo_name_from_url("https://github.com/user/oxigit.git"), "oxigit");
+        assert_eq!(repo_name_from_url("git@github.com:user/thing.git"), "thing");
+        assert_eq!(repo_name_from_url("https://example.com/a/b/"), "b");
+        assert_eq!(repo_name_from_url("/local/path/repo"), "repo");
+        assert_eq!(repo_name_from_url(""), "repo");
+    }
+}
