@@ -1,4 +1,4 @@
-//! Left sidebar: views, branches, remotes, tags, stashes, worktrees.
+//! Left sidebar: views, branches, remotes, tags, stashes, worktrees, submodules.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -6,7 +6,7 @@ use std::path::Path;
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
 use oxigit_core::Op;
-use oxigit_core::model::{BranchInfo, RepoSnapshot};
+use oxigit_core::model::{BranchInfo, RepoSnapshot, SubmoduleState};
 
 use crate::dialogs::{Dialog, WorktreeMode};
 use crate::settings::Settings;
@@ -117,6 +117,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
         tags(ui, snap, &filter, actions);
         stashes(ui, snap, &filter, actions);
         worktrees(ui, snap, &filter, actions);
+        submodules(ui, snap, &filter, actions);
     });
 }
 
@@ -616,6 +617,96 @@ fn worktrees(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<A
     }
 }
 
+/// A short note on a submodule that needs attention, with its colour and an explanation.
+pub fn submodule_note(state: SubmoduleState) -> Option<(&'static str, egui::Color32, &'static str)> {
+    match state {
+        SubmoduleState::UpToDate => None,
+        SubmoduleState::Uninitialized => {
+            Some(("not cloned", theme::WARNING, "Not cloned yet: Update fetches and checks it out"))
+        }
+        SubmoduleState::OutOfDate => Some((
+            "other commit",
+            theme::WARNING,
+            "Checked out at a different commit than this repository records: Update checks out the recorded one, \
+             or commit the submodule to record the new one",
+        )),
+        SubmoduleState::Modified => Some(("modified", theme::WARNING, "Has uncommitted changes inside it")),
+    }
+}
+
+fn submodules(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+    let add = ("Add submodule", Action::Dialog(Dialog::AddSubmodule { url: String::new(), path: String::new() }));
+    let title = format!("Submodules  {}", snap.submodules.len());
+    if let Some(a) = section(ui, "sb_submodules", title, Some(add), |ui| {
+        for s in &snap.submodules {
+            if !name_matches(&s.path, filter) {
+                continue;
+            }
+            let full = snap.workdir.join(&s.path);
+            let cloned = s.state != SubmoduleState::Uninitialized;
+            let r = ui.horizontal(|ui| {
+                let r = ui.add(egui::Button::selectable(false, format!("{}  {}", icon::PACKAGE, s.path)).truncate());
+                if let Some((note, color, _)) = submodule_note(s.state) {
+                    ui.label(RichText::new(note).small().color(color));
+                }
+                r
+            });
+            let mut tip = s.url.clone().unwrap_or_default();
+            if let Some(h) = &s.head {
+                tip += &format!("\nChecked out: {}", &h[..h.len().min(10)]);
+            }
+            if let Some((_, _, why)) = submodule_note(s.state) {
+                tip += &format!("\n{why}");
+            }
+            let r = r.inner.on_hover_text(tip.trim());
+            if r.double_clicked() && cloned {
+                actions.push(Action::OpenRepo(full.clone()));
+            }
+            r.context_menu(|ui| {
+                if ui.button("Update").on_hover_text("git submodule update --init --recursive").clicked() {
+                    actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![s.path.clone()] }));
+                    ui.close();
+                }
+                if cloned && ui.button("Open in new tab").clicked() {
+                    actions.push(Action::OpenRepo(full.clone()));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Update all submodules").clicked() {
+                    actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![] }));
+                    ui.close();
+                }
+                if let Some(url) = &s.url
+                    && ui.button("Copy URL").clicked()
+                {
+                    actions.push(Action::Copy(url.clone()));
+                    ui.close();
+                }
+                if ui.button("Copy path").clicked() {
+                    actions.push(Action::Copy(s.path.clone()));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Remove…").clicked() {
+                    actions.push(confirm(
+                        "Remove submodule",
+                        format!(
+                            "Remove the submodule {}? Its folder is deleted and the removal is staged; commit to \
+                             record it. Uncommitted work inside it is lost.",
+                            s.path
+                        ),
+                        Op::RemoveSubmodule { path: s.path.clone() },
+                        true,
+                    ));
+                    ui.close();
+                }
+            });
+        }
+    }) {
+        actions.push(a);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -635,6 +726,7 @@ mod tests {
             tags: vec![],
             stashes: vec![],
             worktrees: vec![],
+            submodules: vec![],
         }
     }
 

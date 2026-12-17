@@ -36,6 +36,14 @@ pub enum Dialog {
     CheckoutRemote { remote_branch: String, local_name: String },
     SetUpstream { branch: String, upstream: String },
     DeleteBranch { name: String, force: bool },
+    AddSubmodule { url: String, path: String },
+}
+
+/// Where a submodule goes by default: the repository's name from its URL.
+pub fn submodule_path_from_url(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches(['/', '\\']);
+    let last = trimmed.rsplit(['/', ':', '\\']).next().unwrap_or_default();
+    last.strip_suffix(".git").unwrap_or(last).to_string()
 }
 
 pub fn validate_ref_name(name: &str) -> Result<(), String> {
@@ -80,6 +88,7 @@ impl Dialog {
             Dialog::CheckoutRemote { remote_branch, .. } => format!("Checkout {remote_branch}"),
             Dialog::SetUpstream { branch, .. } => format!("Set upstream of {branch}"),
             Dialog::DeleteBranch { name, .. } => format!("Delete branch {name}"),
+            Dialog::AddSubmodule { .. } => "Add submodule".into(),
         }
     }
 
@@ -148,6 +157,11 @@ impl Dialog {
                 run(Op::SetUpstream { branch: branch.clone(), upstream: opt(upstream) })
             }
             Dialog::DeleteBranch { name, force } => run(Op::DeleteBranch { name: name.clone(), force: *force }),
+            Dialog::AddSubmodule { url, path } => {
+                let url = required(url, "URL")?;
+                let path = opt(path).unwrap_or_else(|| submodule_path_from_url(&url));
+                run(Op::AddSubmodule { path: required(&path, "Path")?, url })
+            }
         }
     }
 
@@ -170,6 +184,7 @@ impl Dialog {
             Dialog::CheckoutRemote { .. } => "Checkout",
             Dialog::SetUpstream { .. } => "Save",
             Dialog::DeleteBranch { .. } => "Delete",
+            Dialog::AddSubmodule { .. } => "Add submodule",
         }
     }
 
@@ -359,6 +374,12 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             focus(text_row(ui, "Name", name, "origin"));
             text_row(ui, "URL", url, "https://github.com/user/repo.git");
         }
+        Dialog::AddSubmodule { url, path } => {
+            focus(text_row(ui, "URL", url, "https://github.com/user/library.git"));
+            let hint = submodule_path_from_url(url);
+            text_row(ui, "Path", path, if hint.is_empty() { "folder inside this repository" } else { &hint });
+            ui.weak("Clones it into the folder, with its own submodules, and stages it. Commit to record it.");
+        }
         Dialog::RenameRemote { new, .. } => focus(text_row(ui, "New name", new, "")),
         Dialog::Push { remote, branch, set_upstream, force_with_lease } => {
             let remotes: Vec<String> =
@@ -486,6 +507,16 @@ mod tests {
             start: String::new(),
         };
         assert!(empty.submit().is_err());
+    }
+
+    #[test]
+    fn add_submodule_defaults_the_path_to_the_repository_name() {
+        let d = Dialog::AddSubmodule { url: " https://host/team/lib.git ".into(), path: String::new() };
+        assert_eq!(op(&d), Op::AddSubmodule { url: "https://host/team/lib.git".into(), path: "lib".into() });
+        let d = Dialog::AddSubmodule { url: "git@host:team/lib".into(), path: " vendor/lib ".into() };
+        assert_eq!(op(&d), Op::AddSubmodule { url: "git@host:team/lib".into(), path: "vendor/lib".into() });
+        assert!(Dialog::AddSubmodule { url: " ".into(), path: "x".into() }.submit().is_err());
+        assert!(Dialog::AddSubmodule { url: "/".into(), path: String::new() }.submit().is_err());
     }
 
     #[test]

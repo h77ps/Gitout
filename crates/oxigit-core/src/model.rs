@@ -341,6 +341,33 @@ pub struct RepoSnapshot {
     pub tags: Vec<TagInfo>,
     pub stashes: Vec<StashEntry>,
     pub worktrees: Vec<WorktreeInfo>,
+    pub submodules: Vec<SubmoduleInfo>,
+}
+
+/// How a submodule's checkout compares with what the project records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmoduleState {
+    /// Not cloned yet (`git submodule update --init` fetches it).
+    Uninitialized,
+    /// Checked out at the recorded commit, no local changes.
+    UpToDate,
+    /// Checked out at a different commit than the project records.
+    OutOfDate,
+    /// Has uncommitted changes inside it.
+    Modified,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmoduleInfo {
+    pub name: String,
+    /// Relative to the project's working tree, with `/`.
+    pub path: String,
+    pub url: Option<String>,
+    /// The commit the project records for it.
+    pub recorded: Option<String>,
+    /// The commit checked out in it.
+    pub head: Option<String>,
+    pub state: SubmoduleState,
 }
 
 // ---------- operation parameters ----------

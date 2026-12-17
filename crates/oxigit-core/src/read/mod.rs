@@ -3,6 +3,7 @@ mod diff;
 mod log;
 mod refs;
 mod status;
+mod submodule;
 mod versions;
 mod worktree;
 

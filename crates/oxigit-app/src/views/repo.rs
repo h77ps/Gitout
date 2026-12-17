@@ -185,6 +185,20 @@ fn toolbar_buttons(
     {
         actions.push(Action::Run(Op::StashPop { index: 0 }));
     }
+    if let Some(s) = snap.filter(|s| !s.submodules.is_empty()) {
+        let attention = s.submodules.iter().filter(|m| sidebar::submodule_note(m.state).is_some()).count();
+        let mut tip = "Update submodules: git submodule update --init --recursive".to_string();
+        if attention > 0 {
+            tip += &format!("\n{attention} of {} not at the recorded commit or not cloned", s.submodules.len());
+        }
+        let mut button = tb(compact, icon::PACKAGE, "Submodules");
+        if attention > 0 {
+            button = button.stroke((1.0, theme::WARNING));
+        }
+        if ui.add(button).on_hover_text(tip).clicked() {
+            actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![] }));
+        }
+    }
     if ui.add(tb(compact, icon::TREE_STRUCTURE, "Worktree")).on_hover_text("Add a worktree").clicked() {
         let p = tab
             .path

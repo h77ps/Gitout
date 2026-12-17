@@ -80,6 +80,7 @@ impl Repo {
             tags: self.tags()?,
             stashes: self.stashes()?,
             worktrees: self.worktrees()?,
+            submodules: self.submodules()?,
         })
     }
 }

@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, unbounded};
 use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui};
 use egui_phosphor::regular as icon;
-use oxigit_core::gittools;
+use oxigit_core::{Op, gittools};
 
 use crate::dialogs::{self, DialogOutcome};
 use crate::settings::Settings;
-use crate::tab::{RepoTab, Toast, ToastKind, View, clean_error};
+use crate::tab::{Action, RepoTab, Toast, ToastKind, View, clean_error};
 use crate::theme;
 use crate::views::{self, rebase::EditorOutcome};
 use crate::worker::Request;
@@ -217,6 +217,21 @@ impl OxigitApp {
                         tab.open_in_editor(&self.settings.editor);
                     }
                 }
+                let has_tab = !self.tabs.is_empty();
+                if ui.add_enabled(has_tab, egui::Button::new("Update submodules")).clicked() {
+                    ui.close();
+                    if let Some(tab) = self.tabs.get_mut(self.active) {
+                        tab.apply(vec![Action::Run(Op::UpdateSubmodules { paths: vec![] })], &ctx, &self.settings);
+                    }
+                }
+                if ui.add_enabled(has_tab, egui::Button::new("Add submodule…")).clicked() {
+                    ui.close();
+                    if let Some(tab) = self.tabs.get_mut(self.active) {
+                        let d = dialogs::Dialog::AddSubmodule { url: String::new(), path: String::new() };
+                        tab.apply(vec![Action::Dialog(d)], &ctx, &self.settings);
+                    }
+                }
+                ui.separator();
                 if ui.add_enabled(!self.tabs.is_empty(), egui::Button::new("Close tab  (Ctrl+W)")).clicked() {
                     ui.close();
                     self.close_tab(self.active);

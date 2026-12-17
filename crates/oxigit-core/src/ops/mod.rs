@@ -192,6 +192,19 @@ pub enum Op {
         path: PathBuf,
     },
     PruneWorktrees,
+    // submodules
+    /// `git submodule update --init --recursive`, for all submodules when `paths` is empty.
+    UpdateSubmodules {
+        paths: Vec<String>,
+    },
+    AddSubmodule {
+        url: String,
+        path: String,
+    },
+    /// Deinitialises the submodule and stages its removal (`git rm`).
+    RemoveSubmodule {
+        path: String,
+    },
 }
 
 fn short(id: &str) -> &str {
@@ -260,6 +273,10 @@ impl Op {
             LockWorktree { path, .. } => format!("Lock worktree {}", path.display()),
             UnlockWorktree { path } => format!("Unlock worktree {}", path.display()),
             PruneWorktrees => "Prune worktrees".into(),
+            UpdateSubmodules { paths } if paths.is_empty() => "Update submodules".into(),
+            UpdateSubmodules { paths } => format!("Update submodule {}", count(paths)),
+            AddSubmodule { path, .. } => format!("Add submodule {path}"),
+            RemoveSubmodule { path } => format!("Remove submodule {path}"),
         }
     }
 
@@ -267,8 +284,26 @@ impl Op {
     pub fn is_network(&self) -> bool {
         matches!(
             self,
-            Op::Fetch { .. } | Op::Pull { .. } | Op::Push { .. } | Op::PushTag { .. } | Op::DeleteRemoteBranch { .. }
+            Op::Fetch { .. }
+                | Op::Pull { .. }
+                | Op::Push { .. }
+                | Op::PushTag { .. }
+                | Op::DeleteRemoteBranch { .. }
+                | Op::UpdateSubmodules { .. }
+                | Op::AddSubmodule { .. }
         )
+    }
+}
+
+impl Repo {
+    /// `path` as a file in the working tree, refusing anything that would leave it.
+    fn inside(&self, path: &str) -> Result<PathBuf> {
+        let file = self.workdir().join(path);
+        let escapes = Path::new(path).is_absolute() || path.split(['/', '\\']).any(|c| c == "..");
+        if path.trim().is_empty() || escapes || !file.starts_with(self.workdir()) {
+            return Err(Error::other(format!("{path} is outside the repository")));
+        }
+        Ok(file)
     }
 }
 
@@ -477,10 +512,7 @@ impl Repo {
             ResolveConflict { path, side } => self.resolve_conflict(cli, path, *side),
             MarkResolved { paths } => run(&args_with_paths(&["add", "-A"], paths)),
             SaveMergeResult { path, content, mark_resolved } => {
-                let file = self.workdir().join(path);
-                if !file.starts_with(self.workdir()) || path.split(['/', '\\']).any(|c| c == "..") {
-                    return Err(Error::other(format!("{path} is outside the repository")));
-                }
+                let file = self.inside(path)?;
                 std::fs::write(&file, content)?;
                 if *mark_resolved { run(&["add", "--", path]) } else { Ok(String::new()) }
             }
@@ -582,6 +614,24 @@ impl Repo {
                     WorktreeKind::Existing { branch } => self.add_worktree_for_branch(cli, &path, branch),
                     WorktreeKind::Detached { commit } => run(&["worktree", "add", "--detach", &path, commit]),
                 }
+            }
+            UpdateSubmodules { paths } => stream(
+                &args_with_paths(&["submodule", "update", "--init", "--recursive", "--progress"], paths),
+                progress,
+            ),
+            AddSubmodule { url, path } => {
+                self.inside(path)?;
+                let path = path.trim_end_matches(['/', '\\']);
+                let mut out = stream(&["submodule", "add", "--progress", "--", url.trim(), path], progress)?;
+                // its own submodules, if any
+                out += &stream(&["submodule", "update", "--init", "--recursive", "--progress", "--", path], progress)?;
+                Ok(out)
+            }
+            RemoveSubmodule { path } => {
+                self.inside(path)?;
+                let mut out = run(&["submodule", "deinit", "--force", "--", path])?;
+                out += &run(&["rm", "--force", "--", path])?;
+                Ok(out)
             }
             RemoveWorktree { path, force } => {
                 let path = p(path);
