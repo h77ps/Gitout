@@ -53,19 +53,27 @@ pub fn paint_graph_row(painter: &Painter, rect: Rect, row: &GraphRow, is_head: b
 }
 
 pub fn ref_badge(ui: &mut Ui, label: &RefLabel) {
-    let (bg, prefix) = match label.kind {
-        RefKind::LocalBranch => (Color32::from_rgb(0x2F, 0x6F, 0xD6), egui_phosphor::regular::GIT_BRANCH),
-        RefKind::RemoteBranch => (Color32::from_rgb(0x5A, 0x63, 0x70), egui_phosphor::regular::CLOUD),
-        RefKind::Tag => (Color32::from_rgb(0xA1, 0x7A, 0x12), egui_phosphor::regular::TAG),
-        RefKind::Head => (Color32::from_rgb(0xB0, 0x45, 0x45), egui_phosphor::regular::CROSSHAIR),
+    let prefix = match label.kind {
+        RefKind::LocalBranch => egui_phosphor::regular::GIT_BRANCH,
+        RefKind::RemoteBranch => egui_phosphor::regular::CLOUD,
+        RefKind::Tag => egui_phosphor::regular::TAG,
+        RefKind::Head => egui_phosphor::regular::CROSSHAIR,
     };
-    let mut text = RichText::new(format!("{prefix} {}", label.name)).color(Color32::WHITE).size(11.0);
-    if label.is_head {
-        text = text.family(crate::theme::semibold());
-    }
-    egui::Frame::new().fill(bg).corner_radius(8).inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
-        ui.label(text);
-    });
+    let bg = crate::theme::ref_color(label.kind);
+    let text = RichText::new(format!("{prefix} {}", label.name))
+        .color(Color32::WHITE)
+        .size(11.5)
+        .family(crate::theme::semibold());
+    // a thin outline keeps the label apart from a selected or striped row behind it
+    let outline = if ui.visuals().dark_mode { Color32::from_white_alpha(70) } else { Color32::from_black_alpha(60) };
+    egui::Frame::new()
+        .fill(bg)
+        .stroke((1.0, outline))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(6, 0))
+        .show(ui, |ui| {
+            ui.label(text);
+        });
 }
 
 fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut Vec<Action>) {
@@ -162,7 +170,14 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
         .default_size(ui.available_height() * 0.45)
         .min_size(120.0)
         .show(ui, |ui| {
-            detail(ui, tab, settings, actions);
+            // The panel keeps whatever size its content takes, so a commit with more to show would
+            // grow it. Drawing the details in a child that does not grow the panel, clipped to the
+            // space it has, leaves the size to the user's drag.
+            let rect = ui.available_rect_before_wrap();
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()));
+            child.set_clip_rect(rect.intersect(ui.clip_rect()));
+            detail(&mut child, tab, settings, actions);
+            ui.allocate_rect(rect, egui::Sense::hover());
         });
     egui::CentralPanel::no_frame().show(ui, |ui| table(ui, tab, actions));
 }
@@ -231,18 +246,53 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     };
     let now = util::now_secs();
 
+    // columns follow the window's width; below the narrowest usable table, scroll sideways
+    let [graph_w, desc_w, author_w, date_w, sha_w] = column_widths(ui.available_width(), graph_w);
+    let table_w = graph_w + desc_w + author_w + date_w + sha_w + 5.0 * 8.0;
+    egui::ScrollArea::horizontal().id_salt("history_h").auto_shrink([false, false]).show(ui, |ui| {
+        ui.set_min_width(table_w);
+        rows(ui, tab, &visible, filtering, head.as_deref(), now, [graph_w, desc_w, author_w, date_w, sha_w], actions);
+    });
+}
+
+/// Widths of the graph, description, author, date and SHA columns for a table `width` wide.
+/// The description takes what is left; the graph is capped so it cannot crowd it out. Below the
+/// narrowest usable table the columns keep their minimum widths (and the table scrolls sideways).
+fn column_widths(width: f32, graph: f32) -> [f32; 5] {
+    const SPACING: f32 = 5.0 * 8.0;
+    const MIN_DESC: f32 = 160.0;
+    let sha = 64.0;
+    let width = width - SPACING;
+    let graph = graph.min((width * 0.3).max(LANE_W * 2.0));
+    let author = (width * 0.15).clamp(70.0, 200.0);
+    let date = (width * 0.11).clamp(70.0, 140.0);
+    let desc = (width - graph - author - date - sha).max(MIN_DESC);
+    [graph, desc, author, date, sha]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rows(
+    ui: &mut Ui,
+    tab: &mut RepoTab,
+    visible: &[usize],
+    filtering: bool,
+    head: Option<&str>,
+    now: i64,
+    [graph_w, desc_w, author_w, date_w, sha_w]: [f32; 5],
+    actions: &mut Vec<Action>,
+) {
+    let Some(log) = &tab.log else { return };
     let mut builder = TableBuilder::new(ui)
         .id_salt("history")
         .striped(true)
-        .resizable(true)
         .sense(Sense::click())
         .cell_margin(egui::Margin::symmetric(4, 0))
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .column(Column::exact(graph_w))
-        .column(Column::remainder().at_least(200.0).clip(true))
-        .column(Column::initial(150.0).at_least(60.0).clip(true))
-        .column(Column::initial(120.0).at_least(60.0).clip(true))
-        .column(Column::exact(64.0))
+        .column(Column::exact(desc_w).clip(true))
+        .column(Column::exact(author_w).clip(true))
+        .column(Column::exact(date_w).clip(true))
+        .column(Column::exact(sha_w))
         .auto_shrink([false, false]);
     if tab.scroll_to_selected {
         tab.scroll_to_selected = false;
@@ -291,7 +341,7 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                             theme::lane(0),
                         );
                     } else if let Some(g) = log.graph.get(idx) {
-                        paint_graph_row(ui.painter(), rect, g, head.as_deref() == Some(c.id.as_str()));
+                        paint_graph_row(ui.painter(), rect, g, head == Some(c.id.as_str()));
                     }
                 });
                 row.col(|ui| {
@@ -490,6 +540,26 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_fill_the_width_and_keep_minimums_when_narrow() {
+        let sum = |w: [f32; 5]| w.iter().sum::<f32>() + 40.0;
+        for width in [900.0, 1400.0, 2400.0] {
+            let w = column_widths(width, 60.0);
+            assert!((sum(w) - width).abs() < 0.5, "{width}: {w:?} fills the width");
+            assert_eq!(w[0], 60.0, "a narrow graph keeps its width");
+        }
+        let wide = column_widths(2400.0, 60.0);
+        let mid = column_widths(1200.0, 60.0);
+        assert!(wide[1] > mid[1] && wide[2] >= mid[2], "columns grow with the window");
+        // a very wide graph is capped, leaving room for the description
+        let w = column_widths(1000.0, 900.0);
+        assert!(w[0] <= 0.3 * 960.0 + 0.5 && w[1] >= 160.0, "{w:?}");
+        // too narrow to fit: minimums, wider than the window (it scrolls)
+        let w = column_widths(300.0, 60.0);
+        assert_eq!(w[1], 160.0);
+        assert!(sum(w) > 300.0);
+    }
 
     fn log_of(ids: &[&str]) -> LogData {
         let commit = |id: &str| CommitInfo {

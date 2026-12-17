@@ -21,7 +21,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs.
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel.
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0 to v0.7.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
    `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
@@ -134,6 +134,21 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Repository tabs show only the repo name; the branch is in the toolbar and the tab tooltip.
 - [x] Open in editor: toolbar button next to Commands, Repository menu item and Ctrl+Shift+E open the tab's folder with the command from Settings → Editor / IDE (default `code`; on macOS `open -a "Visual Studio Code"`). `{path}` places the folder, otherwise it is appended; Windows runs it through `cmd /C` so `code.cmd` works. The button is named after the editor (VS Code, Zed, IntelliJ IDEA…). Launch unit-tested with a stand-in command, and seen opening VS Code on Linux from the running app (2026-12-17); the button itself not yet clicked.
 - [x] Toolbar fits narrow windows: the branch is laid out first on the right (truncated when long), buttons drop their labels when they would not fit, and anything left over is clipped instead of overlapping. Checked in screenshots at 1280, 1000 and 800 px.
+- [x] Tabs: pin from the tab's right-click menu (pin icon, no close button; Ctrl+W, middle-click and Close
+  refuse until unpinned; pinned tabs reopen at startup). Pinned tabs are always grouped on the left. Drag a tab
+  to move it (a marker shows where it lands; it stays inside its group), or Move left/right in the menu; Close
+  other tabs keeps pinned ones. Ordering rules unit-tested; pinned tab seen in screenshots; dragging not yet
+  tried by hand.
+- [x] Submodules: update to the latest remote commits (`--remote`) from the toolbar button's right-click menu,
+  the sidebar menu (one or all) and the Repository menu. The toolbar button is now "Update submodules".
+- [x] Settings: what double-clicking a file in Changes does (stage/unstage, open in the diff tool, nothing);
+  UI scale is applied when the slider drag ends.
+- [x] History: the table fills the window and shrinks with it (description takes what is left, author/date
+  scale within limits, a wide graph is capped), scrolling sideways below its minimum width. The commit details
+  panel keeps the height the user dragged it to. Ref labels have darker fills (white text at least 5.5:1) and
+  an outline.
+- [x] Contrast: buttons, checkboxes, dropdowns and text fields have their own fill and a border, so they stand
+  apart from dialog and panel backgrounds in both themes (contrast ratios held by a unit test).
 - [x] Long lines in diffs: unified diff rows are as wide as the longest line, so the pane scrolls sideways;
   side by side (panes and diff tool) gets a horizontal scrollbar besides Shift+wheel. A wrap toggle (pane header
   icon, saved in settings; "Wrap lines" in the diff tool) wraps long lines instead; rows of differing heights

@@ -10,6 +10,7 @@ mod merge_state;
 mod settings;
 mod standalone;
 mod tab;
+mod tab_order;
 mod theme;
 mod util;
 mod views;

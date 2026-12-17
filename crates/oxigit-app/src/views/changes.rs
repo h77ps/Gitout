@@ -7,7 +7,7 @@ use oxigit_core::model::{ChangeKind, ConflictSide, DiffTarget, RepoState, Status
 
 use crate::dialogs::Dialog;
 use crate::file_tree::{self, Node};
-use crate::settings::Settings;
+use crate::settings::{FileDoubleClick, Settings};
 use crate::tab::{Action, RepoTab};
 use crate::theme;
 use crate::views::diff::{self, DiffMode};
@@ -18,7 +18,10 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
         egui::CentralPanel::no_frame().show(ui, |ui| {
             layout_toggle(ui, &mut settings.changes_tree);
             let tree = settings.changes_tree;
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| file_lists(ui, tab, tree, actions));
+            let double_click = settings.file_double_click;
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| file_lists(ui, tab, tree, double_click, actions));
         });
     });
     egui::CentralPanel::default_margins().show(ui, |ui| {
@@ -102,6 +105,21 @@ struct EntryList<'a> {
     entries: &'a [StatusEntry],
     staged: bool,
     selected: Option<(&'a str, bool)>,
+    double_click: FileDoubleClick,
+}
+
+/// What double-clicking a file does, per the setting.
+fn double_click_action(mode: FileDoubleClick, e: &StatusEntry, staged: bool) -> Option<Action> {
+    let paths = op_paths([e], staged);
+    match mode {
+        FileDoubleClick::ToggleStaged if staged => Some(Action::Run(Op::Unstage { paths })),
+        FileDoubleClick::ToggleStaged => Some(Action::Run(Op::Stage { paths })),
+        FileDoubleClick::DiffTool => Some(Action::DiffTool {
+            target: if staged { DiffTarget::Staged } else { DiffTarget::Unstaged },
+            path: e.path.clone(),
+        }),
+        FileDoubleClick::Nothing => None,
+    }
 }
 
 impl EntryList<'_> {
@@ -166,12 +184,10 @@ impl EntryList<'_> {
         if r.clicked() {
             actions.push(Action::SelectChange { path: e.path.clone(), staged });
         }
-        if r.double_clicked() {
-            actions.push(Action::Run(if staged {
-                Op::Unstage { paths: paths.clone() }
-            } else {
-                Op::Stage { paths: paths.clone() }
-            }));
+        if r.double_clicked()
+            && let Some(a) = double_click_action(self.double_click, e, staged)
+        {
+            actions.push(a);
         }
         r.context_menu(|ui| {
             if staged {
@@ -222,7 +238,7 @@ fn layout_toggle(ui: &mut Ui, tree: &mut bool) {
     ui.add_space(2.0);
 }
 
-fn file_lists(ui: &mut Ui, tab: &mut RepoTab, tree: bool, actions: &mut Vec<Action>) {
+fn file_lists(ui: &mut Ui, tab: &mut RepoTab, tree: bool, double_click: FileDoubleClick, actions: &mut Vec<Action>) {
     let Some(snap) = &tab.snapshot else {
         ui.spinner();
         return;
@@ -303,7 +319,7 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, tree: bool, actions: &mut Vec<Acti
             }
         }
     });
-    EntryList { entries: &status.unstaged, staged: false, selected: sel }.show(ui, tree, actions);
+    EntryList { entries: &status.unstaged, staged: false, selected: sel, double_click }.show(ui, tree, actions);
     ui.separator();
 
     section_header(ui, "Staged", status.staged.len(), |ui| {
@@ -311,7 +327,7 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, tree: bool, actions: &mut Vec<Acti
             actions.push(Action::Run(Op::UnstageAll));
         }
     });
-    EntryList { entries: &status.staged, staged: true, selected: sel }.show(ui, tree, actions);
+    EntryList { entries: &status.staged, staged: true, selected: sel, double_click }.show(ui, tree, actions);
     if status.is_clean() {
         ui.add_space(20.0);
         ui.vertical_centered(|ui| ui.weak("Working tree clean"));
@@ -424,16 +440,34 @@ mod tests {
             for staged in [false, true] {
                 let mut actions = Vec::new();
                 let mut out = ctx.run_ui(Default::default(), |ui| {
-                    EntryList { entries: &es, staged, selected: Some(("src/lib.rs", staged)) }.show(
-                        ui,
-                        tree,
-                        &mut actions,
-                    );
+                    EntryList {
+                        entries: &es,
+                        staged,
+                        selected: Some(("src/lib.rs", staged)),
+                        double_click: FileDoubleClick::default(),
+                    }
+                    .show(ui, tree, &mut actions);
                 });
                 out.textures_delta.clear();
                 assert!(actions.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn double_click_follows_the_setting() {
+        let e = entry("src/a.rs", None);
+        let paths = |a: Option<Action>| match a {
+            Some(Action::Run(Op::Stage { paths })) => format!("stage {paths:?}"),
+            Some(Action::Run(Op::Unstage { paths })) => format!("unstage {paths:?}"),
+            Some(Action::DiffTool { target, path }) => format!("diff tool {target:?} {path}"),
+            None => "nothing".into(),
+            Some(other) => panic!("{other:?}"),
+        };
+        assert_eq!(paths(double_click_action(FileDoubleClick::ToggleStaged, &e, false)), r#"stage ["src/a.rs"]"#);
+        assert_eq!(paths(double_click_action(FileDoubleClick::ToggleStaged, &e, true)), r#"unstage ["src/a.rs"]"#);
+        assert_eq!(paths(double_click_action(FileDoubleClick::DiffTool, &e, true)), "diff tool Staged src/a.rs");
+        assert_eq!(paths(double_click_action(FileDoubleClick::Nothing, &e, false)), "nothing");
     }
 
     #[test]

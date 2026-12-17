@@ -78,10 +78,18 @@ impl OxigitApp {
         };
         if app.git_version.is_ok() {
             let mut paths = app.settings.open_tabs.clone();
+            // pinned tabs always come back
+            for p in &app.settings.pinned_tabs {
+                if !paths.contains(p) {
+                    paths.push(p.clone());
+                }
+            }
             paths.extend(open.iter().cloned());
             for p in paths {
                 app.open_repo(&p, &cc.egui_ctx, false);
             }
+            let pinned = app.settings.pinned_tabs.clone();
+            crate::tab_order::group_pinned(&mut app.tabs, |t| pinned.contains(&t.path));
             if open.is_empty() {
                 app.active = app.settings.active_tab.min(app.tabs.len().saturating_sub(1));
             }
@@ -120,6 +128,10 @@ impl OxigitApp {
     }
 
     fn close_tab(&mut self, i: usize) {
+        if self.is_pinned(i) {
+            self.toast(Toast::info("This tab is pinned: unpin it to close it"));
+            return;
+        }
         if i < self.tabs.len() {
             self.tabs.remove(i);
             if self.active >= self.tabs.len() {
@@ -218,10 +230,17 @@ impl OxigitApp {
                     }
                 }
                 let has_tab = !self.tabs.is_empty();
-                if ui.add_enabled(has_tab, egui::Button::new("Update submodules")).clicked() {
-                    ui.close();
-                    if let Some(tab) = self.tabs.get_mut(self.active) {
-                        tab.apply(vec![Action::Run(Op::UpdateSubmodules { paths: vec![] })], &ctx, &self.settings);
+                for (label, latest) in [("Update submodules", false), ("Update submodules to latest", true)] {
+                    let mut b = ui.add_enabled(has_tab, egui::Button::new(label));
+                    if latest {
+                        b = b.on_hover_text(crate::views::repo::LATEST_TIP);
+                    }
+                    if b.clicked() {
+                        ui.close();
+                        if let Some(tab) = self.tabs.get_mut(self.active) {
+                            let op = Op::UpdateSubmodules { paths: vec![], latest };
+                            tab.apply(vec![Action::Run(op)], &ctx, &self.settings);
+                        }
                     }
                 }
                 if ui.add_enabled(has_tab, egui::Button::new("Add submodule…")).clicked() {
@@ -281,26 +300,120 @@ impl OxigitApp {
         }
     }
 
+    fn is_pinned(&self, i: usize) -> bool {
+        self.tabs.get(i).is_some_and(|t| self.settings.pinned_tabs.contains(&t.path))
+    }
+
+    /// Moves tab `from` to `to` (inside its group), keeping the active tab active.
+    fn move_tab(&mut self, from: usize, to: usize) {
+        let active = self.tabs.get(self.active).map(|t| t.path.clone());
+        let pinned = &self.settings.pinned_tabs;
+        crate::tab_order::move_tab(&mut self.tabs, from, to, |t| pinned.contains(&t.path));
+        self.follow_active(active);
+    }
+
+    fn set_pinned(&mut self, i: usize, pin: bool) {
+        let Some(path) = self.tabs.get(i).map(|t| t.path.clone()) else { return };
+        if pin {
+            self.settings.pinned_tabs.insert(path);
+        } else {
+            self.settings.pinned_tabs.remove(&path);
+        }
+        // pinned: last of the pinned group; unpinned: first of the rest
+        let active = self.tabs.get(self.active).map(|t| t.path.clone());
+        let tab = self.tabs.remove(i);
+        let pinned = &self.settings.pinned_tabs;
+        let at = self.tabs.iter().take_while(|t| pinned.contains(&t.path)).count();
+        self.tabs.insert(at, tab);
+        self.follow_active(active);
+    }
+
+    fn follow_active(&mut self, active: Option<PathBuf>) {
+        if let Some(p) = active
+            && let Some(i) = self.tabs.iter().position(|t| t.path == p)
+        {
+            self.active = i;
+        }
+    }
+
     fn tab_strip(&mut self, ui: &mut Ui) {
         let mut close = None;
+        let mut close_others = None;
+        let mut pin = None;
+        let mut moved = None;
+        let mut rects = Vec::new();
+        let mut dragging = None;
         ui.horizontal(|ui| {
             for (i, t) in self.tabs.iter().enumerate() {
+                let pinned = self.settings.pinned_tabs.contains(&t.path);
+                let label = if pinned { format!("{}  {}", icon::PUSH_PIN, t.name) } else { t.name.clone() };
                 let r = ui
-                    .add(egui::Button::selectable(i == self.active, t.name.as_str()).min_size(egui::vec2(0.0, 26.0)))
+                    .add(
+                        egui::Button::selectable(i == self.active, label)
+                            .min_size(egui::vec2(0.0, 26.0))
+                            .sense(egui::Sense::click_and_drag()),
+                    )
                     .on_hover_text(match t.current_branch() {
                         Some(b) => format!("{}\n{} {b}", t.path.display(), icon::GIT_BRANCH),
                         None => t.path.display().to_string(),
                     });
-                if r.clicked() {
+                if r.clicked() || r.drag_started() {
                     self.active = i;
                 }
-                if r.middle_clicked() {
+                if r.middle_clicked() && !pinned {
                     close = Some(i);
                 }
+                if r.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    dragging = Some(i);
+                }
+                if r.drag_stopped()
+                    && let Some(x) = ui.ctx().pointer_latest_pos().map(|p| p.x)
+                {
+                    moved = Some((i, x));
+                }
+                r.context_menu(|ui| {
+                    if ui.button(if pinned { "Unpin tab" } else { "Pin tab" }).clicked() {
+                        pin = Some((i, !pinned));
+                        ui.close();
+                    }
+                    if ui.add_enabled(i > 0, egui::Button::new("Move left")).clicked() {
+                        moved = Some((i, f32::NEG_INFINITY));
+                        ui.close();
+                    }
+                    if ui.add_enabled(i + 1 < self.tabs.len(), egui::Button::new("Move right")).clicked() {
+                        moved = Some((i, f32::INFINITY));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(!pinned, egui::Button::new("Close tab"))
+                        .on_disabled_hover_text("Unpin the tab to close it")
+                        .clicked()
+                    {
+                        close = Some(i);
+                        ui.close();
+                    }
+                    if ui.button("Close other tabs").on_hover_text("Pinned tabs stay open").clicked() {
+                        close_others = Some(i);
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Copy path").clicked() {
+                        ui.ctx().copy_text(t.path.display().to_string());
+                        ui.close();
+                    }
+                });
+                let mut tab_rect = r.rect;
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if ui.add(theme::tool_button(icon::X, "").small()).on_hover_text("Close").clicked() {
-                    close = Some(i);
+                if !pinned {
+                    let x = ui.add(theme::tool_button(icon::X, "").small()).on_hover_text("Close");
+                    if x.clicked() {
+                        close = Some(i);
+                    }
+                    tab_rect = tab_rect.union(x.rect);
                 }
+                rects.push(tab_rect);
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.add_space(6.0);
             }
@@ -309,9 +422,46 @@ impl OxigitApp {
                 self.pick_and_open(&ctx);
             }
         });
+        // while dragging, a marker shows where the tab will go
+        let centres: Vec<f32> = rects.iter().map(|r| r.center().x).collect();
+        if let Some(from) = dragging
+            && let Some(x) = ui.ctx().pointer_latest_pos().map(|p| p.x)
+        {
+            let to = self.drop_target(&centres, from, x);
+            let x = match to.cmp(&from) {
+                std::cmp::Ordering::Greater => rects[to].right() + 4.0,
+                _ => rects[to].left() - 4.0,
+            };
+            let y = rects[from].y_range();
+            ui.painter().vline(x, y, egui::Stroke::new(2.0, theme::palette(ui.visuals().dark_mode).accent));
+        }
+        if let Some((from, x)) = moved {
+            let to = match x {
+                x if x == f32::NEG_INFINITY => from.saturating_sub(1),
+                x if x == f32::INFINITY => from + 1,
+                x => self.drop_target(&centres, from, x),
+            };
+            self.move_tab(from, to);
+        }
+        if let Some((i, p)) = pin {
+            self.set_pinned(i, p);
+        }
         if let Some(i) = close {
             self.close_tab(i);
         }
+        if let Some(keep) = close_others {
+            let keep_path = self.tabs[keep].path.clone();
+            let pinned = self.settings.pinned_tabs.clone();
+            self.tabs.retain(|t| t.path == keep_path || pinned.contains(&t.path));
+            self.follow_active(Some(keep_path));
+        }
+    }
+
+    /// Index a dragged tab lands on, kept inside its own group.
+    fn drop_target(&self, centres: &[f32], from: usize, x: f32) -> usize {
+        let to = crate::tab_order::drop_index(centres, from, x);
+        let pinned = self.tabs.iter().take_while(|t| self.settings.pinned_tabs.contains(&t.path)).count();
+        if from < pinned { to.min(pinned.saturating_sub(1)) } else { to.max(pinned).min(self.tabs.len() - 1) }
     }
 
     fn welcome(&mut self, ui: &mut Ui) {
@@ -540,7 +690,18 @@ impl OxigitApp {
                 });
                 ui.end_row();
                 ui.label("UI scale");
-                ui.add(egui::Slider::new(&mut self.settings.zoom, 0.6..=2.5).step_by(0.05));
+                // applied when the drag ends: rescaling while dragging moves the slider under the pointer
+                let id = egui::Id::unique("settings_zoom_edit");
+                let mut zoom: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(self.settings.zoom);
+                let r = ui.add(egui::Slider::new(&mut zoom, 0.6..=2.5).step_by(0.05));
+                if r.dragged() {
+                    ui.data_mut(|d| d.insert_temp(id, zoom));
+                } else {
+                    if r.drag_stopped() || r.changed() {
+                        self.settings.zoom = zoom;
+                    }
+                    ui.data_mut(|d| d.remove::<f32>(id));
+                }
                 ui.end_row();
                 ui.label("Diff context lines");
                 ui.add(egui::Slider::new(&mut self.settings.context_lines, 0..=20));
@@ -550,6 +711,15 @@ impl OxigitApp {
                 ui.end_row();
                 ui.label("History limit");
                 ui.add(egui::DragValue::new(&mut self.settings.log_limit).range(100..=200_000).speed(100));
+                ui.end_row();
+                ui.label("Double-click a file in Changes");
+                egui::ComboBox::from_id_salt("file_double_click")
+                    .selected_text(self.settings.file_double_click.label())
+                    .show_ui(ui, |ui| {
+                        for m in crate::settings::FileDoubleClick::ALL {
+                            ui.selectable_value(&mut self.settings.file_double_click, m, m.label());
+                        }
+                    });
                 ui.end_row();
                 ui.label("Pull uses rebase");
                 ui.checkbox(&mut self.settings.pull_rebase, "");

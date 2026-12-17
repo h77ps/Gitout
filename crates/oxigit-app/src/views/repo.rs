@@ -112,6 +112,11 @@ fn tb<'a>(compact: bool, glyph: &str, label: &str) -> egui::Button<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// What updating submodules to their latest remote commits means.
+pub const LATEST_TIP: &str = "Fetch each submodule and check out the newest commit of its remote branch \
+                              (git submodule update --init --recursive --remote). They then differ from what \
+                              this repository records: commit them to record the new commits.";
+
 fn toolbar_buttons(
     ui: &mut Ui,
     tab: &RepoTab,
@@ -187,17 +192,31 @@ fn toolbar_buttons(
     }
     if let Some(s) = snap.filter(|s| !s.submodules.is_empty()) {
         let attention = s.submodules.iter().filter(|m| sidebar::submodule_note(m.state).is_some()).count();
-        let mut tip = "Update submodules: git submodule update --init --recursive".to_string();
+        let mut tip = "Check out the commits this repository records for its submodules, cloning any that \
+                       are missing (git submodule update --init --recursive).\nRight-click to update to the \
+                       latest remote commits instead."
+            .to_string();
         if attention > 0 {
-            tip += &format!("\n{attention} of {} not at the recorded commit or not cloned", s.submodules.len());
+            tip += &format!("\n\n{attention} of {} not at the recorded commit or not cloned", s.submodules.len());
         }
-        let mut button = tb(compact, icon::PACKAGE, "Submodules");
+        let mut button = tb(compact, icon::PACKAGE, "Update submodules");
         if attention > 0 {
             button = button.stroke((1.0, theme::WARNING));
         }
-        if ui.add(button).on_hover_text(tip).clicked() {
-            actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![] }));
+        let r = ui.add(button).on_hover_text(tip);
+        if r.clicked() {
+            actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![], latest: false }));
         }
+        r.context_menu(|ui| {
+            if ui.button("Update to recorded commits").clicked() {
+                actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![], latest: false }));
+                ui.close();
+            }
+            if ui.button("Update to latest remote commits").on_hover_text(LATEST_TIP).clicked() {
+                actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![], latest: true }));
+                ui.close();
+            }
+        });
     }
     if ui.add(tb(compact, icon::TREE_STRUCTURE, "Worktree")).on_hover_text("Add a worktree").clicked() {
         let p = tab

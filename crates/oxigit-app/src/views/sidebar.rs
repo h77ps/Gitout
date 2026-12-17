@@ -663,8 +663,16 @@ fn submodules(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<
                 actions.push(Action::OpenRepo(full.clone()));
             }
             r.context_menu(|ui| {
-                if ui.button("Update").on_hover_text("git submodule update --init --recursive").clicked() {
-                    actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![s.path.clone()] }));
+                if ui
+                    .button("Update to recorded commit")
+                    .on_hover_text("git submodule update --init --recursive")
+                    .clicked()
+                {
+                    actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![s.path.clone()], latest: false }));
+                    ui.close();
+                }
+                if ui.button("Update to latest remote commit").on_hover_text(crate::views::repo::LATEST_TIP).clicked() {
+                    actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![s.path.clone()], latest: true }));
                     ui.close();
                 }
                 if cloned && ui.button("Open in new tab").clicked() {
@@ -672,8 +680,16 @@ fn submodules(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Update all submodules").clicked() {
-                    actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![] }));
+                if ui.button("Update all to recorded commits").clicked() {
+                    actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![], latest: false }));
+                    ui.close();
+                }
+                if ui
+                    .button("Update all to latest remote commits")
+                    .on_hover_text(crate::views::repo::LATEST_TIP)
+                    .clicked()
+                {
+                    actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![], latest: true }));
                     ui.close();
                 }
                 if let Some(url) = &s.url

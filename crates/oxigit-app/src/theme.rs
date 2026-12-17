@@ -68,6 +68,31 @@ pub fn kind_color(kind: oxigit_core::model::ChangeKind) -> Color32 {
     }
 }
 
+/// WCAG contrast ratio between two colours (1 to 21); the tests hold the palette to it.
+#[cfg(test)]
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    fn luminance(c: Color32) -> f32 {
+        let lin = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Background of a ref label in history (white text on it).
+pub fn ref_color(kind: oxigit_core::model::RefKind) -> Color32 {
+    use oxigit_core::model::RefKind::*;
+    match kind {
+        LocalBranch => Color32::from_rgb(0x1D, 0x4E, 0xD8),
+        RemoteBranch => Color32::from_rgb(0x47, 0x52, 0x60),
+        Tag => Color32::from_rgb(0x7A, 0x59, 0x00),
+        Head => Color32::from_rgb(0xA1, 0x2F, 0x2F),
+    }
+}
+
 /// Surface and text colours for one theme.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -77,8 +102,12 @@ pub struct Palette {
     pub sidebar: Color32,
     /// Windows, menus and popups.
     pub elevated: Color32,
-    /// Text inputs and checkbox boxes.
+    /// Text inputs (an inset surface; their border marks them).
     pub input: Color32,
+    /// Buttons, checkboxes, dropdowns and sliders: clearly apart from `bg` and `elevated`.
+    pub control: Color32,
+    /// Border around controls and inputs.
+    pub control_border: Color32,
     /// Hovered rows and buttons.
     pub hover: Color32,
     /// Pressed buttons.
@@ -98,9 +127,11 @@ pub const DARK: Palette = Palette {
     bg: Color32::from_rgb(0x1E, 0x1F, 0x22),
     sidebar: Color32::from_rgb(0x18, 0x19, 0x1C),
     elevated: Color32::from_rgb(0x27, 0x29, 0x2D),
-    input: Color32::from_rgb(0x2A, 0x2C, 0x31),
-    hover: Color32::from_rgb(0x2C, 0x2E, 0x33),
-    active: Color32::from_rgb(0x36, 0x39, 0x3F),
+    input: Color32::from_rgb(0x1A, 0x1B, 0x1E),
+    control: Color32::from_rgb(0x34, 0x37, 0x3D),
+    control_border: Color32::from_rgb(0x4C, 0x4F, 0x57),
+    hover: Color32::from_rgb(0x3C, 0x3F, 0x46),
+    active: Color32::from_rgb(0x47, 0x4A, 0x52),
     border: Color32::from_rgb(0x33, 0x35, 0x3A),
     text: Color32::from_rgb(0xC9, 0xCC, 0xD1),
     text_strong: Color32::from_rgb(0xF1, 0xF2, 0xF4),
@@ -113,9 +144,11 @@ pub const LIGHT: Palette = Palette {
     bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
     sidebar: Color32::from_rgb(0xF4, 0xF5, 0xF7),
     elevated: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    input: Color32::from_rgb(0xF1, 0xF2, 0xF4),
-    hover: Color32::from_rgb(0xE9, 0xEB, 0xEE),
-    active: Color32::from_rgb(0xDE, 0xE1, 0xE6),
+    input: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    control: Color32::from_rgb(0xE4, 0xE7, 0xEB),
+    control_border: Color32::from_rgb(0xBF, 0xC5, 0xCD),
+    hover: Color32::from_rgb(0xDA, 0xDE, 0xE3),
+    active: Color32::from_rgb(0xCD, 0xD2, 0xD9),
     border: Color32::from_rgb(0xDD, 0xDF, 0xE3),
     text: Color32::from_rgb(0x3A, 0x3F, 0x47),
     text_strong: Color32::from_rgb(0x15, 0x18, 0x1D),
@@ -219,9 +252,9 @@ pub fn style(dark: bool) -> egui::Style {
     w.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
     w.noninteractive.corner_radius = radius;
 
-    w.inactive.bg_fill = p.input;
-    w.inactive.weak_bg_fill = p.input;
-    w.inactive.bg_stroke = Stroke::NONE;
+    w.inactive.bg_fill = p.control;
+    w.inactive.weak_bg_fill = p.control;
+    w.inactive.bg_stroke = Stroke::new(1.0, p.control_border);
     w.inactive.fg_stroke = Stroke::new(1.0, p.text);
     w.inactive.corner_radius = radius;
 
@@ -289,6 +322,29 @@ pub fn kind_badge(ui: &mut egui::Ui, kind: oxigit_core::model::ChangeKind) -> eg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controls_stand_out_from_dialogs_and_panels_and_text_is_readable() {
+        for (name, p) in [("dark", DARK), ("light", LIGHT)] {
+            for surface in [p.elevated, p.bg] {
+                assert!(contrast(p.control, surface) >= 1.2, "{name}: control fill vs surface");
+                assert!(contrast(p.control_border, surface) >= 1.7, "{name}: control border vs surface");
+            }
+            assert!(contrast(p.control_border, p.input) >= 1.7, "{name}: input border");
+            for fill in [p.control, p.input, p.hover, p.active, p.elevated, p.bg] {
+                assert!(contrast(p.text, fill) >= 4.5, "{name}: text on {fill:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ref_labels_are_readable() {
+        use oxigit_core::model::RefKind::*;
+        for kind in [LocalBranch, RemoteBranch, Tag, Head] {
+            assert!(contrast(Color32::WHITE, ref_color(kind)) >= 5.5, "{kind:?}");
+        }
+        assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
+    }
 
     #[test]
     fn fonts_put_text_first_and_icons_as_fallback() {

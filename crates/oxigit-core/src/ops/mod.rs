@@ -196,6 +196,9 @@ pub enum Op {
     /// `git submodule update --init --recursive`, for all submodules when `paths` is empty.
     UpdateSubmodules {
         paths: Vec<String>,
+        /// `--remote`: the newest commit of each submodule's remote branch instead of the one the
+        /// project records (commit the project afterwards to record it).
+        latest: bool,
     },
     AddSubmodule {
         url: String,
@@ -273,8 +276,11 @@ impl Op {
             LockWorktree { path, .. } => format!("Lock worktree {}", path.display()),
             UnlockWorktree { path } => format!("Unlock worktree {}", path.display()),
             PruneWorktrees => "Prune worktrees".into(),
-            UpdateSubmodules { paths } if paths.is_empty() => "Update submodules".into(),
-            UpdateSubmodules { paths } => format!("Update submodule {}", count(paths)),
+            UpdateSubmodules { paths, latest } => {
+                let what =
+                    if paths.is_empty() { "submodules".to_string() } else { format!("submodule {}", count(paths)) };
+                format!("Update {what}{}", if *latest { " to latest" } else { "" })
+            }
             AddSubmodule { path, .. } => format!("Add submodule {path}"),
             RemoveSubmodule { path } => format!("Remove submodule {path}"),
         }
@@ -617,10 +623,13 @@ impl Repo {
                     WorktreeKind::Detached { commit } => run(&["worktree", "add", "--detach", &path, commit]),
                 }
             }
-            UpdateSubmodules { paths } => stream(
-                &args_with_paths(&["submodule", "update", "--init", "--recursive", "--progress"], paths),
-                progress,
-            ),
+            UpdateSubmodules { paths, latest } => {
+                let mut base = vec!["submodule", "update", "--init", "--recursive", "--progress"];
+                if *latest {
+                    base.push("--remote");
+                }
+                stream(&args_with_paths(&base, paths), progress)
+            }
             AddSubmodule { url, path } => {
                 self.inside(path)?;
                 let path = path.trim_end_matches(['/', '\\']);

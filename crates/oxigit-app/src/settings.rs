@@ -12,6 +12,8 @@ pub const MAX_RECENT: usize = 15;
 pub struct Settings {
     pub recent: Vec<PathBuf>,
     pub open_tabs: Vec<PathBuf>,
+    /// Tabs that stay open (grouped on the left) until unpinned.
+    pub pinned_tabs: BTreeSet<PathBuf>,
     pub active_tab: usize,
     pub dark: bool,
     pub zoom: f32,
@@ -31,10 +33,36 @@ pub struct Settings {
     pub diff_side_by_side: bool,
     /// Wrap long lines in diffs instead of scrolling sideways.
     pub diff_wrap: bool,
+    /// What double-clicking a file in Changes does.
+    pub file_double_click: FileDoubleClick,
     /// Command that opens a repository in an editor or IDE; empty uses `editor::DEFAULT`.
     pub editor: String,
     /// Favorite branches, keyed by the repository's main worktree path.
     pub favorite_branches: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// What double-clicking a file in the Changes lists does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FileDoubleClick {
+    /// Stage an unstaged file, unstage a staged one.
+    #[default]
+    ToggleStaged,
+    /// Open it in the built-in diff tool.
+    DiffTool,
+    Nothing,
+}
+
+impl FileDoubleClick {
+    pub const ALL: [FileDoubleClick; 3] =
+        [FileDoubleClick::ToggleStaged, FileDoubleClick::DiffTool, FileDoubleClick::Nothing];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FileDoubleClick::ToggleStaged => "Stage / unstage it",
+            FileDoubleClick::DiffTool => "Open it in the diff tool",
+            FileDoubleClick::Nothing => "Nothing",
+        }
+    }
 }
 
 /// A tool setting as an override: `None` when empty, so git config decides.
@@ -47,6 +75,7 @@ impl Default for Settings {
         Settings {
             recent: Vec::new(),
             open_tabs: Vec::new(),
+            pinned_tabs: BTreeSet::new(),
             active_tab: 0,
             dark: true,
             zoom: 1.0,
@@ -61,6 +90,7 @@ impl Default for Settings {
             changes_tree: false,
             diff_side_by_side: false,
             diff_wrap: false,
+            file_double_click: FileDoubleClick::default(),
             editor: String::new(),
             favorite_branches: BTreeMap::new(),
         }

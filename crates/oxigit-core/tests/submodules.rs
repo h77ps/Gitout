@@ -58,7 +58,7 @@ fn update_inits_and_checks_out_nested_submodules() {
     assert_eq!(subs[0].state, SubmoduleState::Uninitialized);
     assert!(!t.exists("deps/lib/README.md"));
 
-    t.run(Op::UpdateSubmodules { paths: vec![] });
+    t.run(Op::UpdateSubmodules { paths: vec![], latest: false });
     assert!(t.exists("deps/lib/README.md"));
     assert_eq!(t.read("deps/lib/inner/inner.txt"), "inner 1\n", "recursive");
     let subs = t.repo.snapshot().unwrap().submodules;
@@ -71,7 +71,7 @@ fn update_inits_and_checks_out_nested_submodules() {
 fn states_show_new_commits_and_local_changes_and_update_restores_the_recorded_commit() {
     let (outer, _lib, _inner) = nested();
     let t = plain_clone(&outer);
-    t.run(Op::UpdateSubmodules { paths: vec![] });
+    t.run(Op::UpdateSubmodules { paths: vec![], latest: false });
     let recorded = t.repo.snapshot().unwrap().submodules[0].head.clone();
 
     // a commit inside the submodule that the project does not record
@@ -88,10 +88,30 @@ fn states_show_new_commits_and_local_changes_and_update_restores_the_recorded_co
     assert_eq!(t.repo.snapshot().unwrap().submodules[0].state, SubmoduleState::Modified);
     std::fs::write(sub.join("README.md"), "hello\n").unwrap();
 
-    t.run(Op::UpdateSubmodules { paths: vec!["deps/lib".into()] });
+    t.run(Op::UpdateSubmodules { paths: vec!["deps/lib".into()], latest: false });
     let s = &t.repo.snapshot().unwrap().submodules[0];
     assert_eq!(s.state, SubmoduleState::UpToDate);
     assert_eq!(s.head, recorded);
+}
+
+#[test]
+fn update_to_latest_takes_the_newest_commit_on_the_submodules_remote() {
+    let (outer, lib, _inner) = nested();
+    let t = plain_clone(&outer);
+    t.run(Op::UpdateSubmodules { paths: vec![], latest: false });
+    let recorded = t.repo.snapshot().unwrap().submodules[0].head.clone();
+    let newest = lib.commit_file("new.txt", "new\n", "newer lib");
+
+    t.run(Op::UpdateSubmodules { paths: vec!["deps/lib".into()], latest: true });
+    let s = &t.repo.snapshot().unwrap().submodules[0];
+    assert_eq!(s.head.as_deref(), Some(newest.as_str()));
+    assert_eq!(s.state, SubmoduleState::OutOfDate, "the project still records the old commit until committed");
+    assert!(t.exists("deps/lib/new.txt"));
+
+    // a plain update goes back to what the project records
+    t.run(Op::UpdateSubmodules { paths: vec![], latest: false });
+    assert_eq!(t.repo.snapshot().unwrap().submodules[0].head, recorded);
+    assert_eq!(Op::UpdateSubmodules { paths: vec![], latest: true }.label(), "Update submodules to latest");
 }
 
 #[test]
@@ -117,10 +137,10 @@ fn add_and_remove_a_submodule() {
 
 #[test]
 fn submodule_ops_are_network_ops_and_paths_are_checked() {
-    assert!(Op::UpdateSubmodules { paths: vec![] }.is_network());
+    assert!(Op::UpdateSubmodules { paths: vec![], latest: false }.is_network());
     assert!(Op::AddSubmodule { url: "u".into(), path: "p".into() }.is_network());
-    assert_eq!(Op::UpdateSubmodules { paths: vec![] }.label(), "Update submodules");
-    assert_eq!(Op::UpdateSubmodules { paths: vec!["a".into()] }.label(), "Update submodule a");
+    assert_eq!(Op::UpdateSubmodules { paths: vec![], latest: false }.label(), "Update submodules");
+    assert_eq!(Op::UpdateSubmodules { paths: vec!["a".into()], latest: false }.label(), "Update submodule a");
     let t = TestRepo::new();
     let e = t.run_err(Op::AddSubmodule { url: "/x".into(), path: "../outside".into() });
     assert!(e.contains("outside the repository"), "{e}");
