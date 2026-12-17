@@ -978,10 +978,20 @@ impl eframe::App for OxigitApp {
             let mut settings = self.settings.clone();
             let tab = &mut self.tabs[self.active];
             let actions = views::repo::show(ui, tab, &mut settings);
+            let options_changed = settings.worker_options() != self.settings.worker_options();
             if settings != self.settings {
                 self.settings = settings.clone();
             }
             tab.apply(actions, &ctx, &settings);
+            if options_changed {
+                // e.g. hiding remote branches in history: every tab's history follows
+                for t in &mut self.tabs {
+                    let mut o = settings.worker_options();
+                    o.log_limit = t.log_limit;
+                    t.send(Request::SetOptions(o));
+                }
+            }
+            let tab = &mut self.tabs[self.active];
 
             if let Some(d) = &mut tab.dialog {
                 match dialogs::show(d, &ctx, tab.snapshot.as_ref()) {

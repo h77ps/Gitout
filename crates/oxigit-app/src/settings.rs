@@ -33,6 +33,8 @@ pub struct Settings {
     pub diff_side_by_side: bool,
     /// Wrap long lines in diffs instead of scrolling sideways.
     pub diff_wrap: bool,
+    /// Include remote branches (their commits and labels) in history.
+    pub history_remotes: bool,
     /// What double-clicking a file in Changes does.
     pub file_double_click: FileDoubleClick,
     /// Command that opens a repository in an editor or IDE; empty uses `editor::DEFAULT`.
@@ -90,6 +92,7 @@ impl Default for Settings {
             changes_tree: false,
             diff_side_by_side: false,
             diff_wrap: false,
+            history_remotes: true,
             file_double_click: FileDoubleClick::default(),
             editor: String::new(),
             favorite_branches: BTreeMap::new(),
@@ -125,6 +128,7 @@ impl Settings {
     pub fn worker_options(&self) -> Options {
         Options {
             log_limit: self.log_limit,
+            log_remotes: self.history_remotes,
             context_lines: self.context_lines,
             dark: self.dark,
             highlight: self.highlight,

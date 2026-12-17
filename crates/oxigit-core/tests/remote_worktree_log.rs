@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use oxigit_core::model::{PushForce, RefKind, WorktreeKind};
+use oxigit_core::model::{LogData, PushForce, RefKind, WorktreeKind};
 use oxigit_core::{Op, Repo, ops};
 
 fn with_remote() -> (TestRepo, tempfile::TempDir) {
@@ -228,6 +228,29 @@ fn log_with_labels_and_graph() {
     let small = t.repo.log(2).unwrap();
     assert_eq!(small.commits.len(), 2);
     assert!(small.truncated);
+}
+
+#[test]
+fn log_can_leave_out_remote_branches() {
+    let (t, _r) = with_remote();
+    t.git(&["checkout", "-q", "-b", "elsewhere"]);
+    t.commit_file("e.txt", "e\n", "only on the remote");
+    t.git(&["push", "-q", "origin", "elsewhere"]);
+    t.git(&["checkout", "-q", "main"]);
+    t.git(&["branch", "-q", "-D", "elsewhere"]);
+    let subjects = |l: &LogData| l.commits.iter().map(|c| c.summary.clone()).collect::<Vec<_>>();
+    let remote_labels = |l: &LogData| l.labels.values().flatten().filter(|r| r.kind == RefKind::RemoteBranch).count();
+
+    let all = t.repo.log(100).unwrap();
+    assert!(subjects(&all).contains(&s("only on the remote")));
+    assert!(remote_labels(&all) >= 2, "origin/main and origin/elsewhere");
+    assert_eq!(subjects(&all), subjects(&t.repo.log_with(100, true).unwrap()));
+
+    let local = t.repo.log_with(100, false).unwrap();
+    assert!(!subjects(&local).contains(&s("only on the remote")));
+    assert_eq!(remote_labels(&local), 0);
+    assert_eq!(local.graph.len(), local.commits.len());
+    assert!(local.labels.values().flatten().any(|r| r.kind == RefKind::LocalBranch && r.name == "main"));
 }
 
 #[test]

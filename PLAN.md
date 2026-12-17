@@ -150,6 +150,8 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   scale within limits, a wide graph is capped), scrolling sideways below its minimum width. The commit details
   panel keeps the height the user dragged it to. Ref labels have darker fills (white text at least 5.5:1) and
   an outline.
+- [x] History: "Remote branches" toggle above the table hides remote branches, their labels and the commits
+  only they reach (saved setting, applies to all tabs). Core `Repo::log_with(limit, remotes)` tested.
 - [x] Contrast: buttons, checkboxes, dropdowns and text fields have their own fill and a border, so they stand
   apart from dialog and panel backgrounds in both themes (contrast ratios held by a unit test).
 - [x] Long lines in diffs: unified diff rows are as wide as the longest line, so the pane scrolls sideways;

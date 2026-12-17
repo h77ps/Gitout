@@ -31,6 +31,12 @@ pub(crate) fn commit_info_from(c: &Commit) -> CommitInfo {
 impl Repo {
     /// History of all local branches, remote branches, tags and HEAD.
     pub fn log(&self, limit: usize) -> Result<LogData> {
+        self.log_with(limit, true)
+    }
+
+    /// History of local branches, tags and HEAD, plus remote branches when `remotes` is set. Without
+    /// them, commits only remote branches reach are left out, and so are remote branch labels.
+    pub fn log_with(&self, limit: usize, remotes: bool) -> Result<LogData> {
         let repo = self.git2()?;
         let mut walk = repo.revwalk()?;
         walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
@@ -54,6 +60,9 @@ impl Repo {
             let (kind, short) = if let Some(s) = name.strip_prefix("refs/heads/") {
                 (RefKind::LocalBranch, s)
             } else if let Some(s) = name.strip_prefix("refs/remotes/") {
+                if !remotes {
+                    continue;
+                }
                 (RefKind::RemoteBranch, s)
             } else if let Some(s) = name.strip_prefix("refs/tags/") {
                 (RefKind::Tag, s)

@@ -179,11 +179,12 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
             detail(&mut child, tab, settings, actions);
             ui.allocate_rect(rect, egui::Sense::hover());
         });
-    egui::CentralPanel::no_frame().show(ui, |ui| table(ui, tab, actions));
+    egui::CentralPanel::no_frame().show(ui, |ui| table(ui, tab, &mut settings.history_remotes, actions));
 }
 
-fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
+fn table(ui: &mut Ui, tab: &mut RepoTab, remotes: &mut bool, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
+        remote_toggle(ui, remotes);
         ui.add(
             egui::TextEdit::singleline(&mut tab.history_filter)
                 .hint_text(format!("{}  Search message, author or SHA", egui_phosphor::regular::MAGNIFYING_GLASS))
@@ -253,6 +254,20 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         ui.set_min_width(table_w);
         rows(ui, tab, &visible, filtering, head.as_deref(), now, [graph_w, desc_w, author_w, date_w, sha_w], actions);
     });
+}
+
+/// Shows or hides remote branches in history (a highlighted button while they are shown).
+fn remote_toggle(ui: &mut Ui, remotes: &mut bool) {
+    let r = ui
+        .add(crate::theme::tool_button(egui_phosphor::regular::CLOUD, "Remote branches").selected(*remotes).small())
+        .on_hover_text(if *remotes {
+            "Showing remote branches: click to hide them and the commits only they reach"
+        } else {
+            "Remote branches are hidden: click to show them"
+        });
+    if r.clicked() {
+        *remotes = !*remotes;
+    }
 }
 
 /// Widths of the graph, description, author, date and SHA columns for a table `width` wide.
