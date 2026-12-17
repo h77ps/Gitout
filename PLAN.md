@@ -22,7 +22,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs.
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
-4. **Release process** (v0.1.0 to v0.6.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
+4. **Release process** (v0.1.0 to v0.7.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
    `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
    a Mac. Copy the macOS zip into `dist/` and rerun `scripts/release.sh` to refresh the checksums. Tag `vX.Y.Z`.
 
