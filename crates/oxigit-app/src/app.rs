@@ -157,6 +157,33 @@ impl OxigitApp {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
+        // a terminal that had the keyboard last frame gets the keys shells use (Ctrl+W, Ctrl+R, …);
+        // switching modes and repository tabs still works from it
+        let flag = crate::terminal::view::focus_flag();
+        let in_terminal = ctx.data_mut(|d| d.remove_temp::<bool>(flag)).unwrap_or(false);
+        let to_terminal = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num3)));
+        if let Some(tab) = self.tabs.get_mut(self.active)
+            && to_terminal
+        {
+            tab.view = View::Terminal;
+        }
+        if in_terminal {
+            let to_changes = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num1)));
+            let to_history = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num2)));
+            let next_tab = ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
+            if next_tab && !self.tabs.is_empty() {
+                self.active = (self.active + 1) % self.tabs.len();
+            }
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                if to_changes {
+                    tab.view = View::Changes;
+                }
+                if to_history {
+                    tab.view = View::History;
+                }
+            }
+            return;
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::O))) {
             self.pick_and_open(ctx);
         }
@@ -267,6 +294,10 @@ impl OxigitApp {
                     }
                     if ui.button("History  (Ctrl+2)").clicked() {
                         tab.view = View::History;
+                        ui.close();
+                    }
+                    if ui.button("Terminal  (Ctrl+3)").clicked() {
+                        tab.view = View::Terminal;
                         ui.close();
                     }
                     ui.separator();

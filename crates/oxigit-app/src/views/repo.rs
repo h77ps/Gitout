@@ -43,6 +43,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Acti
         View::Compare => compare::show(ui, &mut tab.compare, settings, &mut actions),
         View::DiffTool => difftool::show(ui, &mut tab.diff_tool, &mut actions),
         View::Merge => merge::show(ui, &mut tab.merge_tool, &mut actions),
+        View::Terminal => crate::views::terminal::show(ui, &mut tab.terminals, &tab.path, settings),
     });
     actions
 }

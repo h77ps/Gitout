@@ -8,3 +8,4 @@ pub mod rebase;
 pub mod repo;
 pub mod sidebar;
 pub mod sxs;
+pub mod terminal;

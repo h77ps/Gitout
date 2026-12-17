@@ -35,6 +35,8 @@ pub struct Settings {
     pub diff_wrap: bool,
     /// Include remote branches (their commits and labels) in history.
     pub history_remotes: bool,
+    /// Command line of the shell new terminals run; empty uses the system's default shell.
+    pub terminal_shell: String,
     /// What double-clicking a file in Changes does.
     pub file_double_click: FileDoubleClick,
     /// Command that opens a repository in an editor or IDE; empty uses `editor::DEFAULT`.
@@ -93,6 +95,7 @@ impl Default for Settings {
             diff_side_by_side: false,
             diff_wrap: false,
             history_remotes: true,
+            terminal_shell: String::new(),
             file_double_click: FileDoubleClick::default(),
             editor: String::new(),
             favorite_branches: BTreeMap::new(),

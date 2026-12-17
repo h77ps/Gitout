@@ -145,3 +145,28 @@ fn submodule_ops_are_network_ops_and_paths_are_checked() {
     let e = t.run_err(Op::AddSubmodule { url: "/x".into(), path: "../outside".into() });
     assert!(e.contains("outside the repository"), "{e}");
 }
+
+#[test]
+fn opening_a_folder_finds_the_root_of_its_own_repository_submodule_or_worktree() {
+    let (outer, _lib, _inner) = nested();
+    raw(&outer, &["submodule", "update", "-q", "--init", "--recursive"]);
+    let canon = |p: &std::path::Path| p.canonicalize().unwrap();
+    let root_of = |p: &std::path::Path| canon(oxigit_core::Repo::open(p).unwrap().workdir());
+
+    // a subfolder of the main repository: the repository root
+    std::fs::create_dir_all(outer.path().join("src/deep")).unwrap();
+    assert_eq!(root_of(&outer.path().join("src/deep")), canon(outer.path()));
+
+    // inside a submodule (and a nested one): that submodule's root
+    let lib = outer.path().join("deps/lib");
+    std::fs::create_dir_all(lib.join("sub")).unwrap();
+    assert_eq!(root_of(&lib.join("sub")), canon(&lib));
+    assert_eq!(root_of(&lib.join("inner")), canon(&lib.join("inner")));
+
+    // inside a linked worktree: the worktree's root, not the main repository's
+    let wt = outer.path().parent().unwrap().join(format!("wt-{}", std::process::id()));
+    outer.git(&["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()]);
+    std::fs::create_dir_all(wt.join("a/b")).unwrap();
+    assert_eq!(root_of(&wt.join("a/b")), canon(&wt));
+    outer.git(&["worktree", "remove", "--force", wt.to_str().unwrap()]);
+}

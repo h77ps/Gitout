@@ -23,6 +23,8 @@ pub enum View {
     DiffTool,
     /// The built-in three-way merge tool.
     Merge,
+    /// Terminals running a shell in the repository's folder.
+    Terminal,
 }
 
 /// Something a view asked for; processed after drawing.
@@ -293,6 +295,8 @@ pub struct RepoTab {
     pub compare: Option<CompareState>,
     pub diff_tool: Option<DiffToolState>,
     pub merge_tool: Option<MergeToolState>,
+    /// This repository's terminal tabs (kept while other modes are shown).
+    pub terminals: crate::views::terminal::Terminals,
     /// Commits marked with Ctrl/Shift+click in history (for cherry-picking several).
     pub picked: BTreeSet<String>,
     pub scroll_to_selected: bool,
@@ -346,6 +350,7 @@ impl RepoTab {
             compare: None,
             diff_tool: None,
             merge_tool: None,
+            terminals: Default::default(),
             picked: BTreeSet::new(),
             scroll_to_selected: false,
             history_filter: String::new(),

@@ -76,6 +76,22 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
     {
         actions.push(Action::ShowView(View::History));
     }
+    let open = tab.terminals.tabs.len();
+    let terminal_label = if open > 1 {
+        format!("{}  Terminal ({open})", icon::TERMINAL_WINDOW)
+    } else {
+        format!("{}  Terminal", icon::TERMINAL_WINDOW)
+    };
+    if ui
+        .add(
+            egui::Button::selectable(tab.view == View::Terminal, terminal_label)
+                .min_size(egui::vec2(ui.available_width(), 0.0)),
+        )
+        .on_hover_text("A shell in this repository's folder  (Ctrl+3)")
+        .clicked()
+    {
+        actions.push(Action::ShowView(View::Terminal));
+    }
     if let Some(c) = &tab.compare {
         let r = ui.horizontal(|ui| {
             let r = ui.add(

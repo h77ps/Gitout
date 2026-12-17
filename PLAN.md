@@ -21,7 +21,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel.
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, Terminal mode (typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0 to v0.8.0 done on 2026-12-17): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -231,6 +231,30 @@ tab. External tools stay available from context menus.
   registered command. Checked in the running app with a scratch global config: `git mergetool --tool=oxigit`
   opened the merge window on the conflicted file, and closing it without resolving left the file conflicted;
   `git difftool --tool=oxigit` opened the diff window.
+
+### Phase 7: Terminal mode
+- [x] Third sidebar mode **Terminal** (Ctrl+3, View menu): a real terminal (`alacritty_terminal` 0.26 engine,
+  our own egui widget in `terminal/view.rs`) running a shell in the root of the repository, submodule or
+  worktree the tab shows. Several terminal tabs per repository (+, X, middle-click, right-click Rename /
+  Restart / Close / Close others); they live on the repository tab, so other modes and coming back leave them
+  running, and closing the repository tab ends them. "The shell exited" bar with Restart / Close.
+- [x] Shell dropdown: installed shells (`$SHELL` and `/etc/shells` on Unix; PowerShell 7, Windows PowerShell,
+  Command Prompt, Git Bash, WSL on Windows) plus Custom…; saved as `terminal_shell`.
+- [x] Input: text, keys with xterm sequences (application cursor mode, modifiers), Ctrl+letters (Ctrl+C/X/V
+  go to the shell; Ctrl+Shift+C/V copy and paste, ⌘C/⌘V on macOS), bracketed paste, Shift+PageUp/Down and the
+  wheel through 10 000 lines of history (arrow keys in full-screen programs), drag/double/triple-click
+  selection, menu with Copy / Paste / Select all / Clear scrollback. App shortcuts shells need (Ctrl+W,
+  Ctrl+R, Ctrl+O, F5…) go to the terminal while it has the keyboard; Ctrl+1/2/3 and Ctrl+Tab still switch.
+- [x] Drawing: 16/256/24-bit colours with dark and light palettes, bold, italic, underline, strikethrough,
+  inverse, dim, wide characters, block/beam/underline cursor (hollow when unfocused), "lines back" badge.
+- [x] Tests: shell list parsing and choice, key bytes, colours, runs, paste; real shells started headless
+  (output + exit code, start folder + typed input, resize); the view keeps sessions across hidden frames;
+  core test that a subfolder, a submodule, a nested submodule and a linked worktree open at their own root.
+  Seen running (screenshots, dark and light): bash in the repository root, `git log --graph --color`,
+  `ls --color` and every text attribute. Windows build compiles and imports only system DLLs; not run on
+  Windows.
+- [ ] Mouse reporting to programs that ask for it (htop, vim with `mouse=a`), and the terminal's own
+  hyperlinks; not done.
 
 ## Verification
 - [x] **Core integration tests** (`crates/oxigit-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs

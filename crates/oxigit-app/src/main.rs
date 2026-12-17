@@ -11,6 +11,7 @@ mod settings;
 mod standalone;
 mod tab;
 mod tab_order;
+mod terminal;
 mod theme;
 mod util;
 mod views;
