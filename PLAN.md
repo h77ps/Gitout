@@ -22,7 +22,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus.
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
-4. **Release process** (v0.1.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
+4. **Release process** (v0.1.0 and v0.2.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
    `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
    a Mac. Copy the macOS zip into `dist/` and rerun `scripts/release.sh` to refresh the checksums. Tag `vX.Y.Z`.
 
