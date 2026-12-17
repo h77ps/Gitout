@@ -44,7 +44,8 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
         if ui.add_enabled(has_remote, egui::Button::new("⬇ Fetch")).on_hover_text("Fetch all remotes").clicked() {
             actions.push(Action::Run(Op::Fetch { remote: None, prune: settings.fetch_prune }));
         }
-        let pull = ui.add_enabled(has_remote, egui::Button::new("⤓ Pull")).on_hover_text("Pull (right-click for options)");
+        let pull =
+            ui.add_enabled(has_remote, egui::Button::new("⤓ Pull")).on_hover_text("Pull (right-click for options)");
         if pull.clicked() {
             actions.push(Action::Run(Op::Pull { rebase: settings.pull_rebase }));
         }
@@ -63,23 +64,46 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
             && let (Some(b), Some(s)) = (current, snap)
         {
             let (remote, branch) = sidebar::upstream_parts(b, s);
-            actions.push(Action::Dialog(Dialog::Push { remote, branch, set_upstream: b.upstream.is_none(), force_with_lease: false }));
+            actions.push(Action::Dialog(Dialog::Push {
+                remote,
+                branch,
+                set_upstream: b.upstream.is_none(),
+                force_with_lease: false,
+            }));
         }
         ui.separator();
         if ui.button("⑂ Branch").on_hover_text("Create branch from HEAD").clicked() {
-            actions.push(Action::Dialog(Dialog::CreateBranch { start: None, start_label: "HEAD".into(), name: String::new(), checkout: true }));
+            actions.push(Action::Dialog(Dialog::CreateBranch {
+                start: None,
+                start_label: "HEAD".into(),
+                name: String::new(),
+                checkout: true,
+            }));
         }
         let dirty = snap.is_some_and(|s| !s.status.is_clean());
         if ui.add_enabled(dirty, egui::Button::new("📦 Stash")).clicked() {
-            actions.push(Action::Dialog(Dialog::Stash { message: String::new(), include_untracked: true, keep_index: false }));
+            actions.push(Action::Dialog(Dialog::Stash {
+                message: String::new(),
+                include_untracked: true,
+                keep_index: false,
+            }));
         }
         let has_stash = snap.is_some_and(|s| !s.stashes.is_empty());
         if ui.add_enabled(has_stash, egui::Button::new("📤 Pop")).on_hover_text("Pop the latest stash").clicked() {
             actions.push(Action::Run(Op::StashPop { index: 0 }));
         }
         if ui.button("🌲 Worktree").on_hover_text("Add a worktree").clicked() {
-            let p = tab.path.parent().map(|p| p.join(format!("{}-wt", tab.name)).to_string_lossy().into_owned()).unwrap_or_default();
-            actions.push(Action::Dialog(Dialog::AddWorktree { path: p, mode: WorktreeMode::NewBranch, branch: String::new(), start: String::new() }));
+            let p = tab
+                .path
+                .parent()
+                .map(|p| p.join(format!("{}-wt", tab.name)).to_string_lossy().into_owned())
+                .unwrap_or_default();
+            actions.push(Action::Dialog(Dialog::AddWorktree {
+                path: p,
+                mode: WorktreeMode::NewBranch,
+                branch: String::new(),
+                start: String::new(),
+            }));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(s) = snap {
@@ -124,7 +148,10 @@ fn state_banner(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
             if ui.button("Abort").clicked() {
                 actions.push(Action::Dialog(Dialog::Confirm {
                     title: "Abort".into(),
-                    message: format!("Abort the {} and restore the previous state?", snap.state.describe().to_lowercase()),
+                    message: format!(
+                        "Abort the {} and restore the previous state?",
+                        snap.state.describe().to_lowercase()
+                    ),
                     op: Op::Abort,
                     danger: true,
                 }));
@@ -150,9 +177,14 @@ fn command_log(ui: &mut Ui, tab: &RepoTab) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
         for (i, rec) in tab.command_log.iter().enumerate() {
             let color = if rec.success { theme::SUCCESS } else { theme::ERROR };
-            let header = RichText::new(format!("{} {}  ({} ms)", if rec.success { "✔" } else { "✖" }, rec.command_line(), rec.duration.as_millis()))
-                .monospace()
-                .color(color);
+            let header = RichText::new(format!(
+                "{} {}  ({} ms)",
+                if rec.success { "✔" } else { "✖" },
+                rec.command_line(),
+                rec.duration.as_millis()
+            ))
+            .monospace()
+            .color(color);
             let out = format!("{}{}", rec.stdout, rec.stderr);
             if out.trim().is_empty() {
                 ui.label(header);

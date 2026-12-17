@@ -67,9 +67,9 @@ impl RepoWatcher {
         let mut debouncer = new_debouncer(Duration::from_millis(300), move |res: DebounceEventResult| {
             let relevant = match res {
                 Ok(DebouncedEventBatch::Rescan) => true,
-                Ok(DebouncedEventBatch::Events(events)) => events.iter().any(|e| {
-                    is_relevant(&e.path, &wd, &gds, &|rel| repo.is_path_ignored(rel).unwrap_or(false))
-                }),
+                Ok(DebouncedEventBatch::Events(events)) => events
+                    .iter()
+                    .any(|e| is_relevant(&e.path, &wd, &gds, &|rel| repo.is_path_ignored(rel).unwrap_or(false))),
                 Ok(_) => true,
                 Err(_) => false,
             };
@@ -130,7 +130,9 @@ mod tests {
     #[test]
     fn watcher_fires_on_change() {
         let d = tempfile::TempDir::new().unwrap();
-        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(d.path()).status().unwrap().success());
+        assert!(
+            std::process::Command::new("git").args(["init", "-q"]).current_dir(d.path()).status().unwrap().success()
+        );
         let (tx, rx) = crossbeam_channel::unbounded();
         let _w = RepoWatcher::start(d.path(), move || {
             let _ = tx.send(());

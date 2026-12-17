@@ -139,7 +139,8 @@ pub fn show(
     let rows = diff_rows(diff);
     let font = FontId::monospace(12.5);
     let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 4.0;
-    let max_lineno = diff.hunks.iter().flat_map(|h| &h.lines).filter_map(|l| l.new_lineno.max(l.old_lineno)).max().unwrap_or(0);
+    let max_lineno =
+        diff.hunks.iter().flat_map(|h| &h.lines).filter_map(|l| l.new_lineno.max(l.old_lineno)).max().unwrap_or(0);
     let digits = max_lineno.to_string().len().max(3);
     let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
     let num_w = char_w * digits as f32 + 8.0;
@@ -155,13 +156,19 @@ pub fn show(
                 match *row {
                     DiffRow::Hunk(h) => {
                         let hunk = &diff.hunks[h];
-                        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(600.0), row_h), Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width().max(600.0), row_h), Sense::hover());
                         ui.painter().rect_filled(rect, 0.0, colors.hunk_bg);
-                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(6.0, 1.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                        let mut child = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(rect.shrink2(vec2(6.0, 1.0)))
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
                         child.label(RichText::new(&hunk.header).font(font.clone()).color(colors.lineno));
                         if partial {
                             child.add_space(16.0);
-                            let small = |t: &str| egui::Button::new(RichText::new(t).small()).min_size(vec2(0.0, row_h - 4.0));
+                            let small =
+                                |t: &str| egui::Button::new(RichText::new(t).small()).min_size(vec2(0.0, row_h - 4.0));
                             match mode {
                                 DiffMode::Unstaged => {
                                     if child.add(small("Stage hunk")).clicked()
@@ -210,8 +217,20 @@ pub fn show(
                         let num = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
                         let y = rect.center().y;
                         let p = ui.painter();
-                        p.text(egui::pos2(rect.left() + num_w - 4.0, y), egui::Align2::RIGHT_CENTER, num(line.old_lineno), font.clone(), colors.lineno);
-                        p.text(egui::pos2(rect.left() + 2.0 * num_w - 4.0, y), egui::Align2::RIGHT_CENTER, num(line.new_lineno), font.clone(), colors.lineno);
+                        p.text(
+                            egui::pos2(rect.left() + num_w - 4.0, y),
+                            egui::Align2::RIGHT_CENTER,
+                            num(line.old_lineno),
+                            font.clone(),
+                            colors.lineno,
+                        );
+                        p.text(
+                            egui::pos2(rect.left() + 2.0 * num_w - 4.0, y),
+                            egui::Align2::RIGHT_CENTER,
+                            num(line.new_lineno),
+                            font.clone(),
+                            colors.lineno,
+                        );
                         let (sign, sign_color) = match line.kind {
                             LineKind::Added => ("+", colors.added_fg),
                             LineKind::Removed => ("-", colors.removed_fg),
@@ -219,12 +238,23 @@ pub fn show(
                         };
                         let x0 = rect.left() + 2.0 * num_w + 6.0;
                         p.text(egui::pos2(x0, y), egui::Align2::LEFT_CENTER, sign, font.clone(), sign_color);
-                        let job = line_job(line, data.highlight.as_ref().and_then(|hl| hl.get(h)).and_then(|v| v.get(l)), &font, text_color);
+                        let job = line_job(
+                            line,
+                            data.highlight.as_ref().and_then(|hl| hl.get(h)).and_then(|v| v.get(l)),
+                            &font,
+                            text_color,
+                        );
                         let galley = ui.fonts_mut(|f| f.layout_job(job));
                         let text_pos = egui::pos2(x0 + char_w * 2.0, y - galley.size().y / 2.0);
                         ui.painter().galley(text_pos, galley, text_color);
                         if line.no_newline {
-                            ui.painter().text(rect.right_center() - vec2(6.0, 0.0), egui::Align2::RIGHT_CENTER, "⏎̸ no newline", FontId::proportional(10.0), colors.lineno);
+                            ui.painter().text(
+                                rect.right_center() - vec2(6.0, 0.0),
+                                egui::Align2::RIGHT_CENTER,
+                                "⏎̸ no newline",
+                                FontId::proportional(10.0),
+                                colors.lineno,
+                            );
                         }
                         if resp.clicked() {
                             if selected {
@@ -252,7 +282,11 @@ fn line_job(
         Some(spans) if !spans.is_empty() => {
             for s in spans {
                 let [r, g, b] = s.color;
-                job.append(&s.text.replace('\t', "    "), 0.0, TextFormat::simple(font.clone(), Color32::from_rgb(r, g, b)));
+                job.append(
+                    &s.text.replace('\t', "    "),
+                    0.0,
+                    TextFormat::simple(font.clone(), Color32::from_rgb(r, g, b)),
+                );
             }
         }
         _ => job.append(&content, 0.0, TextFormat::simple(font.clone(), default)),
@@ -267,9 +301,29 @@ mod tests {
 
     #[test]
     fn rows_include_hunk_headers() {
-        let l = DiffLine { kind: LineKind::Context, old_lineno: None, new_lineno: None, content: String::new(), no_newline: false };
-        let h = |n| Hunk { header: String::new(), old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: vec![l.clone(); n] };
-        let d = FileDiff { path: "f".into(), old_path: None, kind: ChangeKind::Modified, binary: false, truncated: false, hunks: vec![h(2), h(1)] };
+        let l = DiffLine {
+            kind: LineKind::Context,
+            old_lineno: None,
+            new_lineno: None,
+            content: String::new(),
+            no_newline: false,
+        };
+        let h = |n| Hunk {
+            header: String::new(),
+            old_start: 1,
+            old_lines: 1,
+            new_start: 1,
+            new_lines: 1,
+            lines: vec![l.clone(); n],
+        };
+        let d = FileDiff {
+            path: "f".into(),
+            old_path: None,
+            kind: ChangeKind::Modified,
+            binary: false,
+            truncated: false,
+            hunks: vec![h(2), h(1)],
+        };
         assert_eq!(
             diff_rows(&d),
             vec![DiffRow::Hunk(0), DiffRow::Line(0, 0), DiffRow::Line(0, 1), DiffRow::Hunk(1), DiffRow::Line(1, 0)]

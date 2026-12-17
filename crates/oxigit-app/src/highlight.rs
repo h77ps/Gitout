@@ -84,7 +84,8 @@ mod tests {
     use oxigit_core::model::{ChangeKind, DiffLine, Hunk};
 
     fn diff(path: &str) -> FileDiff {
-        let l = |kind, c: &str| DiffLine { kind, old_lineno: None, new_lineno: None, content: c.into(), no_newline: false };
+        let l =
+            |kind, c: &str| DiffLine { kind, old_lineno: None, new_lineno: None, content: c.into(), no_newline: false };
         FileDiff {
             path: path.into(),
             old_path: None,

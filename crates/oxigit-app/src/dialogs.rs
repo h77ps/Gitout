@@ -32,7 +32,6 @@ pub enum Dialog {
     AddRemote { name: String, url: String },
     RenameRemote { old: String, new: String },
     Push { remote: String, branch: String, set_upstream: bool, force_with_lease: bool },
-    Pull { rebase: bool },
     CheckoutDirty { target: String },
     CheckoutRemote { remote_branch: String, local_name: String },
     SetUpstream { branch: String, upstream: String },
@@ -77,7 +76,6 @@ impl Dialog {
             Dialog::AddRemote { .. } => "Add remote".into(),
             Dialog::RenameRemote { old, .. } => format!("Rename remote {old}"),
             Dialog::Push { .. } => "Push".into(),
-            Dialog::Pull { .. } => "Pull".into(),
             Dialog::CheckoutDirty { .. } => "Local changes".into(),
             Dialog::CheckoutRemote { remote_branch, .. } => format!("Checkout {remote_branch}"),
             Dialog::SetUpstream { branch, .. } => format!("Set upstream of {branch}"),
@@ -140,7 +138,6 @@ impl Dialog {
                 set_upstream: *set_upstream,
                 force_with_lease: *force_with_lease,
             }),
-            Dialog::Pull { rebase } => run(Op::Pull { rebase: *rebase }),
             // primary = carry changes over
             Dialog::CheckoutDirty { target } => run(Op::Checkout { target: target.clone() }),
             Dialog::CheckoutRemote { remote_branch, local_name } => {
@@ -169,7 +166,6 @@ impl Dialog {
             Dialog::LockWorktree { .. } => "Lock",
             Dialog::AddRemote { .. } => "Add",
             Dialog::Push { .. } => "Push",
-            Dialog::Pull { .. } => "Pull",
             Dialog::CheckoutDirty { .. } => "Checkout (keep changes)",
             Dialog::CheckoutRemote { .. } => "Checkout",
             Dialog::SetUpstream { .. } => "Save",
@@ -198,8 +194,8 @@ pub enum DialogOutcome {
 /// Draws the dialog as a modal. Returns what happened this frame.
 pub fn show(dialog: &mut Dialog, ctx: &egui::Context, snapshot: Option<&RepoSnapshot>) -> DialogOutcome {
     let mut outcome = DialogOutcome::Open;
-    let error_id = egui::Id::new("dialog_error");
-    let modal = egui::Modal::new(egui::Id::new("oxigit_dialog")).show(ctx, |ui| {
+    let error_id = egui::Id::unique("dialog_error");
+    let modal = egui::Modal::new(egui::Id::unique("oxigit_dialog")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.heading(dialog.title());
         ui.add_space(6.0);
@@ -362,15 +358,8 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             ui.checkbox(set_upstream, "Set as upstream (-u)");
             ui.checkbox(force_with_lease, "Force with lease (overwrite remote history safely)");
         }
-        Dialog::Pull { rebase } => {
-            ui.radio_value(rebase, false, "Merge remote changes");
-            ui.radio_value(rebase, true, "Rebase local commits on top (--rebase)");
-        }
         Dialog::CheckoutDirty { target } => {
-            ui.label(format!(
-                "You have uncommitted changes. How do you want to check out {}?",
-                short_target(target)
-            ));
+            ui.label(format!("You have uncommitted changes. How do you want to check out {}?", short_target(target)));
             if ui.button("Stash changes, then checkout").clicked() {
                 return Some(vec![Action::Run(Op::StashAndCheckout { target: target.clone() })]);
             }
@@ -424,15 +413,22 @@ mod tests {
 
     #[test]
     fn create_branch_trims_and_validates() {
-        let d = Dialog::CreateBranch { start: Some("abc".into()), start_label: "abc".into(), name: " feat ".into(), checkout: true };
+        let d = Dialog::CreateBranch {
+            start: Some("abc".into()),
+            start_label: "abc".into(),
+            name: " feat ".into(),
+            checkout: true,
+        };
         assert_eq!(op(&d), Op::CreateBranch { name: "feat".into(), start: Some("abc".into()), checkout: true });
-        let bad = Dialog::CreateBranch { start: None, start_label: String::new(), name: "no way".into(), checkout: false };
+        let bad =
+            Dialog::CreateBranch { start: None, start_label: String::new(), name: "no way".into(), checkout: false };
         assert!(bad.submit().is_err());
     }
 
     #[test]
     fn tag_message_optional() {
-        let d = Dialog::CreateTag { target: "HEAD".into(), label: String::new(), name: "v1".into(), message: "  ".into() };
+        let d =
+            Dialog::CreateTag { target: "HEAD".into(), label: String::new(), name: "v1".into(), message: "  ".into() };
         assert_eq!(op(&d), Op::CreateTag { name: "v1".into(), target: "HEAD".into(), message: None });
     }
 
@@ -446,7 +442,10 @@ mod tests {
         };
         assert_eq!(
             op(&d),
-            Op::AddWorktree { path: "/tmp/wt".into(), kind: WorktreeKind::NewBranch { name: "wt".into(), start: None } }
+            Op::AddWorktree {
+                path: "/tmp/wt".into(),
+                kind: WorktreeKind::NewBranch { name: "wt".into(), start: None }
+            }
         );
         if let Dialog::AddWorktree { mode, .. } = &mut d {
             *mode = WorktreeMode::Detached;
@@ -455,7 +454,12 @@ mod tests {
             op(&d),
             Op::AddWorktree { path: "/tmp/wt".into(), kind: WorktreeKind::Detached { commit: "HEAD".into() } }
         );
-        let empty = Dialog::AddWorktree { path: " ".into(), mode: WorktreeMode::Existing, branch: "x".into(), start: String::new() };
+        let empty = Dialog::AddWorktree {
+            path: " ".into(),
+            mode: WorktreeMode::Existing,
+            branch: "x".into(),
+            start: String::new(),
+        };
         assert!(empty.submit().is_err());
     }
 

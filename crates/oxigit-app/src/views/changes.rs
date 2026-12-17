@@ -23,8 +23,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut V
             return;
         };
         let mode = if sel.staged { DiffMode::Staged } else { DiffMode::Unstaged };
-        let conflicted =
-            tab.snapshot.as_ref().is_some_and(|s| s.status.conflicted.iter().any(|c| c.path == sel.path));
+        let conflicted = tab.snapshot.as_ref().is_some_and(|s| s.status.conflicted.iter().any(|c| c.path == sel.path));
         match &tab.working_diff {
             Some(d) => {
                 let mode = if conflicted { DiffMode::ReadOnly } else { mode };
@@ -86,9 +85,8 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
             let selected = sel == Some((c.path.as_str(), false));
             ui.horizontal(|ui| {
                 ui.label(RichText::new("!").monospace().color(theme::WARNING).strong());
-                let r = ui
-                    .add(egui::Button::selectable(selected, c.path.as_str()).truncate())
-                    .on_hover_text(c.describe());
+                let r =
+                    ui.add(egui::Button::selectable(selected, c.path.as_str()).truncate()).on_hover_text(c.describe());
                 if r.clicked() {
                     actions.push(Action::SelectChange { path: c.path.clone(), staged: false });
                 }
@@ -113,7 +111,11 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 if ui.small_button("Use theirs").clicked() {
                     actions.push(resolve(ConflictSide::Theirs));
                 }
-                if ui.small_button("Mark resolved").on_hover_text("Stage the file as it is in the working tree").clicked() {
+                if ui
+                    .small_button("Mark resolved")
+                    .on_hover_text("Stage the file as it is in the working tree")
+                    .clicked()
+                {
                     actions.push(Action::Run(Op::MarkResolved { paths: vec![c.path.clone()] }));
                 }
             });
@@ -228,14 +230,22 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         let was = tab.amend;
         ui.add_enabled(!merging && !unborn, egui::Checkbox::new(&mut tab.amend, "Amend"))
             .on_hover_text("Replace the last commit");
-        if tab.amend && !was && tab.commit_msg.trim().is_empty()
+        if tab.amend
+            && !was
+            && tab.commit_msg.trim().is_empty()
             && let Some(m) = tab.head_message()
         {
             tab.commit_msg = m;
         }
         ui.checkbox(&mut tab.signoff, "Sign-off");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let color = if summary_len > 72 { theme::ERROR } else if summary_len > 50 { theme::WARNING } else { ui.visuals().weak_text_color() };
+            let color = if summary_len > 72 {
+                theme::ERROR
+            } else if summary_len > 50 {
+                theme::WARNING
+            } else {
+                ui.visuals().weak_text_color()
+            };
             ui.label(RichText::new(summary_len.to_string()).small().color(color)).on_hover_text("Summary line length");
         });
     });
@@ -249,7 +259,10 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     };
     let shortcut = edit.has_focus() && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
     let clicked = ui
-        .add_enabled(enabled, egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(ui.available_width(), 28.0)))
+        .add_enabled(
+            enabled,
+            egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(ui.available_width(), 28.0)),
+        )
         .on_hover_text("Ctrl+Enter")
         .clicked();
     if enabled && (clicked || shortcut) {

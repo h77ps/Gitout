@@ -46,10 +46,6 @@ impl RebaseEditor {
         Ok(())
     }
 
-    pub fn is_unchanged(&self, original: &[TodoItem]) -> bool {
-        self.items == original
-    }
-
     pub fn op(&self) -> Op {
         Op::InteractiveRebase { base: self.base.clone(), todo: self.items.clone(), autostash: self.autostash }
     }
@@ -64,7 +60,7 @@ pub enum EditorOutcome {
 /// Draws the editor in a window. Items are shown newest at the top, like the history.
 pub fn show(editor: &mut RebaseEditor, ctx: &egui::Context) -> EditorOutcome {
     let mut outcome = EditorOutcome::Open;
-    egui::Modal::new(egui::Id::new("rebase_editor")).show(ctx, |ui: &mut Ui| {
+    egui::Modal::new(egui::Id::unique("rebase_editor")).show(ctx, |ui: &mut Ui| {
         ui.set_width(720.0);
         ui.heading("Interactive rebase");
         let base = editor.base.as_deref().map(|b| if b.len() == 40 { &b[..7] } else { b }).unwrap_or("root");
@@ -142,7 +138,12 @@ mod tests {
 
     fn items(n: usize) -> Vec<TodoItem> {
         (0..n)
-            .map(|i| TodoItem { action: TodoAction::Pick, commit: format!("{i:040}"), summary: format!("c{i}"), message: None })
+            .map(|i| TodoItem {
+                action: TodoAction::Pick,
+                commit: format!("{i:040}"),
+                summary: format!("c{i}"),
+                message: None,
+            })
             .collect()
     }
 
@@ -171,9 +172,6 @@ mod tests {
         e.items[1].action = TodoAction::Pick;
         e.items[2].action = TodoAction::Squash;
         assert!(e.validate().is_ok());
-        let orig = items(3);
-        assert!(!e.is_unchanged(&orig));
-        assert!(RebaseEditor::new(None, orig.clone()).is_unchanged(&orig));
     }
 
     #[test]

@@ -33,7 +33,12 @@ pub fn paint_graph_row(painter: &Painter, rect: Rect, row: &GraphRow, is_head: b
             // smooth curve between lanes
             let c1 = pos2(a.x, (a.y + b.y) / 2.0);
             let c2 = pos2(b.x, (a.y + b.y) / 2.0);
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke([a, c1, c2, b], false, Color32::TRANSPARENT, stroke));
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [a, c1, c2, b],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
         }
     }
     let c = pos2(x(row.node_col), mid);
@@ -130,7 +135,10 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut V
         );
     }
     if ui.button("Reset current branch to here…").clicked() {
-        push(Action::Dialog(Dialog::Reset { target: c.id.clone(), label: c.short_id.clone(), mode: ResetMode::Mixed }), ui);
+        push(
+            Action::Dialog(Dialog::Reset { target: c.id.clone(), label: c.short_id.clone(), mode: ResetMode::Mixed }),
+            ui,
+        );
     }
     ui.separator();
     if ui.button("Copy SHA").clicked() {
@@ -142,15 +150,23 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut V
 }
 
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec<Action>) {
-    egui::Panel::bottom("commit_detail").resizable(true).default_size(ui.available_height() * 0.45).min_size(120.0).show(ui, |ui| {
-        detail(ui, tab, settings, actions);
-    });
+    egui::Panel::bottom("commit_detail")
+        .resizable(true)
+        .default_size(ui.available_height() * 0.45)
+        .min_size(120.0)
+        .show(ui, |ui| {
+            detail(ui, tab, settings, actions);
+        });
     egui::CentralPanel::no_frame().show(ui, |ui| table(ui, tab, actions));
 }
 
 fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut tab.history_filter).hint_text("🔍 Search message, author or SHA").desired_width(320.0));
+        ui.add(
+            egui::TextEdit::singleline(&mut tab.history_filter)
+                .hint_text("🔍 Search message, author or SHA")
+                .desired_width(320.0),
+        );
         if !tab.history_filter.is_empty() && ui.small_button("✖").clicked() {
             tab.history_filter.clear();
         }
@@ -171,7 +187,12 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     }
     let filtering = !tab.history_filter.trim().is_empty();
     let visible: Vec<usize> = if filtering {
-        log.commits.iter().enumerate().filter(|(_, c)| util::commit_matches(c, &tab.history_filter)).map(|(i, _)| i).collect()
+        log.commits
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| util::commit_matches(c, &tab.history_filter))
+            .map(|(i, _)| i)
+            .collect()
     } else {
         (0..log.commits.len()).collect()
     };
@@ -233,9 +254,14 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 row.set_selected(selected.as_deref() == Some(c.id.as_str()));
                 row.col(|ui| {
                     let rect = ui.max_rect();
-                    let rect = Rect::from_min_max(pos2(rect.left(), rect.top()), pos2(rect.right(), rect.top() + ROW_H));
+                    let rect =
+                        Rect::from_min_max(pos2(rect.left(), rect.top()), pos2(rect.right(), rect.top() + ROW_H));
                     if filtering {
-                        ui.painter().circle_filled(pos2(rect.left() + LANE_W / 2.0, rect.center().y), 4.0, theme::lane(0));
+                        ui.painter().circle_filled(
+                            pos2(rect.left() + LANE_W / 2.0, rect.center().y),
+                            4.0,
+                            theme::lane(0),
+                        );
                     } else if let Some(g) = log.graph.get(idx) {
                         paint_graph_row(ui.painter(), rect, g, head.as_deref() == Some(c.id.as_str()));
                     }
@@ -264,10 +290,10 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 if resp.clicked() {
                     actions.push(Action::SelectCommit(c.id.clone()));
                 }
-                if resp.double_clicked() {
-                    if let Some(b) = labels.iter().find(|l| l.kind == RefKind::LocalBranch && !l.is_head) {
-                        actions.push(Action::Checkout(b.name.clone()));
-                    }
+                if resp.double_clicked()
+                    && let Some(b) = labels.iter().find(|l| l.kind == RefKind::LocalBranch && !l.is_head)
+                {
+                    actions.push(Action::Checkout(b.name.clone()));
                 }
                 resp.context_menu(|ui| commit_menu(ui, c, labels, actions));
             });
@@ -311,7 +337,7 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
                     }
                 });
             }
-            let body = info.message.trim_end().splitn(2, '\n').nth(1).unwrap_or("").trim();
+            let body = info.message.trim_end().split_once('\n').map_or("", |(_, b)| b).trim();
             if !body.is_empty() {
                 ui.separator();
                 ui.add(egui::Label::new(body).wrap());
@@ -321,7 +347,9 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
             for (i, f) in files.iter().enumerate() {
                 let (a, r) = f.diff.added_removed();
                 let r = ui.horizontal(|ui| {
-                    ui.label(RichText::new(f.diff.kind.letter()).monospace().color(theme::kind_color(f.diff.kind)).strong());
+                    ui.label(
+                        RichText::new(f.diff.kind.letter()).monospace().color(theme::kind_color(f.diff.kind)).strong(),
+                    );
                     let resp = ui.add(egui::Button::selectable(*selected_file == i, f.diff.path.as_str()).truncate());
                     ui.weak(format!("+{a} -{r}"));
                     resp
@@ -331,7 +359,8 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
                 }
                 r.inner.context_menu(|ui| {
                     if ui.button("Checkout this version of the file").clicked() {
-                        actions.push(Action::Run(Op::CheckoutFileAt { rev: info.id.clone(), path: f.diff.path.clone() }));
+                        actions
+                            .push(Action::Run(Op::CheckoutFileAt { rev: info.id.clone(), path: f.diff.path.clone() }));
                         ui.close();
                     }
                     if ui.button("Copy path").clicked() {

@@ -73,7 +73,9 @@ impl OxigitApp {
 
     fn open_repo(&mut self, path: &Path, ctx: &egui::Context, report: bool) {
         let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        if let Some(i) = self.tabs.iter().position(|t| t.path.canonicalize().ok().as_ref() == Some(&canon) || t.path == path) {
+        if let Some(i) =
+            self.tabs.iter().position(|t| t.path.canonicalize().ok().as_ref() == Some(&canon) || t.path == path)
+        {
             self.active = i;
             return;
         }
@@ -229,7 +231,9 @@ impl OxigitApp {
                     Some(b) => format!("{}  ⑂ {b}", t.name),
                     None => t.name.clone(),
                 };
-                let r = ui.add(egui::Button::selectable(i == self.active, label)).on_hover_text(t.path.display().to_string());
+                let r = ui
+                    .add(egui::Button::selectable(i == self.active, label))
+                    .on_hover_text(t.path.display().to_string());
                 if r.clicked() {
                     self.active = i;
                 }
@@ -294,13 +298,17 @@ impl OxigitApp {
         let mut start_clone: Option<(String, PathBuf)> = None;
         let mut error: Option<String> = None;
         let cloning = self.clone_job.is_some();
-        let resp = egui::Modal::new(egui::Id::new("global_dialog")).show(ctx, |ui| {
+        let resp = egui::Modal::new(egui::Id::unique("global_dialog")).show(ctx, |ui| {
             ui.set_width(480.0);
             match dialog {
                 GlobalDialog::Clone { url, dest } => {
                     ui.heading("Clone repository");
                     ui.label("URL");
-                    ui.add(egui::TextEdit::singleline(url).hint_text("https://github.com/user/repo.git").desired_width(f32::INFINITY));
+                    ui.add(
+                        egui::TextEdit::singleline(url)
+                            .hint_text("https://github.com/user/repo.git")
+                            .desired_width(f32::INFINITY),
+                    );
                     ui.horizontal(|ui| {
                         ui.label("Destination folder");
                         if ui.button("Browse…").clicked()
@@ -476,7 +484,7 @@ impl OxigitApp {
         }
         ctx.request_repaint_after(Duration::from_millis(500));
         let mut dismiss = None;
-        egui::Area::new(egui::Id::new("toasts"))
+        egui::Area::new(egui::Id::unique("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {

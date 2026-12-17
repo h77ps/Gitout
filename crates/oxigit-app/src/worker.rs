@@ -14,9 +14,16 @@ use crate::highlight::{self, Highlighted};
 pub enum Request {
     /// Reload snapshot and history.
     Refresh,
-    LoadCommit { id: String },
-    LoadWorkingDiff { path: String, staged: bool },
-    LoadRebaseTodo { base: Option<String> },
+    LoadCommit {
+        id: String,
+    },
+    LoadWorkingDiff {
+        path: String,
+        staged: bool,
+    },
+    LoadRebaseTodo {
+        base: Option<String>,
+    },
     Run(Op),
     SetOptions(Options),
 }
@@ -134,13 +141,15 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     send(Response::OpFinished { op, result });
                     refresh = true;
                 }
-                Request::LoadCommit { id } => match (repo.commit_info(&id), repo.commit_diff(&id, opts.context_lines)) {
-                    (Ok(info), Ok(files)) => send(Response::Commit {
-                        info: Box::new(info),
-                        files: files.into_iter().map(|f| diff_data(f, &opts)).collect(),
-                    }),
-                    (Err(e), _) | (_, Err(e)) => send(Response::Error(e.to_string())),
-                },
+                Request::LoadCommit { id } => {
+                    match (repo.commit_info(&id), repo.commit_diff(&id, opts.context_lines)) {
+                        (Ok(info), Ok(files)) => send(Response::Commit {
+                            info: Box::new(info),
+                            files: files.into_iter().map(|f| diff_data(f, &opts)).collect(),
+                        }),
+                        (Err(e), _) | (_, Err(e)) => send(Response::Error(e.to_string())),
+                    }
+                }
                 Request::LoadWorkingDiff { path, staged } => {
                     let r = if staged {
                         repo.diff_staged(&path, opts.context_lines)
@@ -269,9 +278,13 @@ mod tests {
         let (_d, r) = repo();
         let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let c = count.clone();
-        let w = Worker::spawn(r, Options::default(), Arc::new(move || {
-            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }));
+        let w = Worker::spawn(
+            r,
+            Options::default(),
+            Arc::new(move || {
+                c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }),
+        );
         w.send(Request::Refresh);
         wait_for(&w, |r| matches!(r, Response::Log(_)));
         assert!(count.load(std::sync::atomic::Ordering::SeqCst) >= 2);

@@ -27,9 +27,14 @@ pub enum Action {
     /// Checkout that first checks for local changes.
     Checkout(String),
     SelectCommit(String),
-    SelectChange { path: String, staged: bool },
+    SelectChange {
+        path: String,
+        staged: bool,
+    },
     ShowView(View),
-    StartInteractiveRebase { base: Option<String> },
+    StartInteractiveRebase {
+        base: Option<String>,
+    },
     Copy(String),
     Refresh,
     /// Load more history.
@@ -38,7 +43,6 @@ pub enum Action {
     ScrollToSelected,
     /// Open a path (e.g. a worktree) in a new tab.
     OpenRepo(PathBuf),
-    Toast(Toast),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +61,9 @@ pub struct Toast {
 impl Toast {
     pub fn error(t: impl Into<String>) -> Self {
         Toast { kind: ToastKind::Error, text: t.into() }
+    }
+    pub fn info(t: impl Into<String>) -> Self {
+        Toast { kind: ToastKind::Info, text: t.into() }
     }
     pub fn success(t: impl Into<String>) -> Self {
         Toast { kind: ToastKind::Success, text: t.into() }
@@ -303,7 +310,10 @@ impl RepoTab {
                 }
                 Action::ShowView(v) => self.view = v,
                 Action::StartInteractiveRebase { base } => self.send(Request::LoadRebaseTodo { base }),
-                Action::Copy(text) => ctx.copy_text(text),
+                Action::Copy(text) => {
+                    ctx.copy_text(text);
+                    self.toasts.push(Toast::info("Copied to clipboard"));
+                }
                 Action::Refresh => {
                     let mut o = settings.worker_options();
                     o.log_limit = self.log_limit;
@@ -318,7 +328,6 @@ impl RepoTab {
                 }
                 Action::ScrollToSelected => self.scroll_to_selected = true,
                 Action::OpenRepo(p) => self.open_requests.push(p),
-                Action::Toast(t) => self.toasts.push(t),
             }
         }
     }
@@ -332,11 +341,7 @@ impl RepoTab {
 
 /// Removes git's noisy prefixes from error text for display.
 pub fn clean_error(e: &str) -> String {
-    let lines: Vec<&str> = e
-        .lines()
-        .map(str::trim_end)
-        .filter(|l| !l.is_empty() && !l.starts_with("hint:"))
-        .collect();
+    let lines: Vec<&str> = e.lines().map(str::trim_end).filter(|l| !l.is_empty() && !l.starts_with("hint:")).collect();
     let mut s = lines.join("\n");
     if s.chars().count() > 600 {
         s = s.chars().take(600).collect::<String>() + "…";
