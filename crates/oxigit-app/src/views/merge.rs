@@ -28,6 +28,7 @@ pub fn show(ui: &mut Ui, state: &mut Option<MergeToolState>, actions: &mut Vec<A
     };
     let path = st.path.clone();
     let external = st.external;
+    let conflicts = st.conflicts.clone();
     let tool = match &mut st.tool {
         None => {
             ui.centered_and_justified(|ui| ui.spinner());
@@ -55,7 +56,7 @@ pub fn show(ui: &mut Ui, state: &mut Option<MergeToolState>, actions: &mut Vec<A
     shortcuts(ui, tool, &path, actions);
     egui::Panel::top("merge_bar")
         .frame(theme::toolbar_frame(ui))
-        .show(ui, |ui| toolbar(ui, tool, &path, external, actions));
+        .show(ui, |ui| toolbar(ui, tool, &path, &conflicts, external, actions));
     dialogs(ui, tool, &path, actions);
     body(ui, tool, &path);
 }
@@ -91,8 +92,61 @@ fn resolve(tool: &mut MergeTool, path: &str, actions: &mut Vec<Action>) {
 fn close(tool: &mut MergeTool, actions: &mut Vec<Action>) {
     if tool.state.unsaved() {
         tool.confirm_close = true;
+        tool.switch_to = None;
     } else {
         actions.push(Action::CloseMergeTool);
+    }
+}
+
+/// Opens conflicted file `path` instead, asking first when the result has unsaved changes.
+fn switch_file(tool: &mut MergeTool, path: &str, actions: &mut Vec<Action>) {
+    if tool.state.unsaved() {
+        tool.confirm_close = true;
+        tool.switch_to = Some(path.to_string());
+    } else {
+        actions.push(Action::MergeTool(path.to_string()));
+    }
+}
+
+/// The conflicted file after `current` in `conflicts` (wrapping), or the first one when `current`
+/// is no longer conflicted; `None` when there is no other.
+fn next_file<'a>(current: &str, conflicts: &'a [String]) -> Option<&'a str> {
+    let after = conflicts.iter().position(|p| p == current).map_or(0, |i| i + 1);
+    (0..conflicts.len()).map(|k| conflicts[(after + k) % conflicts.len()].as_str()).find(|p| *p != current)
+}
+
+/// The open file's name, as a menu of the other conflicted files when there are any.
+fn file_picker(ui: &mut Ui, tool: &mut MergeTool, path: &str, conflicts: &[String], actions: &mut Vec<Action>) {
+    let others = conflicts.iter().filter(|p| *p != path).count();
+    if others == 0 {
+        ui.add(egui::Label::new(RichText::new(path).family(theme::semibold())).truncate()).on_hover_text(path);
+        return;
+    }
+    let resolved = !conflicts.iter().any(|p| p == path);
+    let mut picked = None;
+    egui::ComboBox::from_id_salt("merge_file")
+        .selected_text(RichText::new(path).family(theme::semibold()))
+        .truncate()
+        .show_ui(ui, |ui| {
+            for p in conflicts {
+                if ui.selectable_label(p == path, p.as_str()).clicked() && p != path {
+                    picked = Some(p.clone());
+                }
+            }
+        })
+        .response
+        .on_hover_text(format!("{path}\nPick another conflicted file ({others} more)"));
+    if resolved
+        && let Some(next) = next_file(path, conflicts)
+        && ui
+            .add(theme::primary_button(ui, format!("{}  Next: {next}", icon::ARROW_RIGHT)).small())
+            .on_hover_text("This file is resolved: open the next conflicted file")
+            .clicked()
+    {
+        picked = Some(next.to_string());
+    }
+    if let Some(p) = picked {
+        switch_file(tool, &p, actions);
     }
 }
 
@@ -125,7 +179,14 @@ fn shortcuts(ui: &mut Ui, tool: &mut MergeTool, path: &str, actions: &mut Vec<Ac
     let _ = t;
 }
 
-fn toolbar(ui: &mut Ui, tool: &mut MergeTool, path: &str, external: bool, actions: &mut Vec<Action>) {
+fn toolbar(
+    ui: &mut Ui,
+    tool: &mut MergeTool,
+    path: &str,
+    conflicts: &[String],
+    external: bool,
+    actions: &mut Vec<Action>,
+) {
     let t = now(ui);
     ui.horizontal(|ui| {
         // the save buttons go on the right first, so the rest only gets the space left over
@@ -156,7 +217,7 @@ fn toolbar(ui: &mut Ui, tool: &mut MergeTool, path: &str, external: bool, action
                 let full: Option<f32> = ui.data(|d| d.get_temp(id));
                 let compact = full.is_some_and(|w| w > ui.available_width());
                 let left = ui.min_rect().left();
-                left_tools(ui, tool, path, compact, t, actions);
+                left_tools(ui, tool, path, conflicts, compact, t, actions);
                 if !compact {
                     let w = ui.min_rect().right() - left;
                     ui.data_mut(|d| d.insert_temp(id, w));
@@ -166,13 +227,22 @@ fn toolbar(ui: &mut Ui, tool: &mut MergeTool, path: &str, external: bool, action
     });
 }
 
-fn left_tools(ui: &mut Ui, tool: &mut MergeTool, path: &str, compact: bool, t: f64, actions: &mut Vec<Action>) {
+#[allow(clippy::too_many_arguments)]
+fn left_tools(
+    ui: &mut Ui,
+    tool: &mut MergeTool,
+    path: &str,
+    conflicts: &[String],
+    compact: bool,
+    t: f64,
+    actions: &mut Vec<Action>,
+) {
     let label = |text: &'static str| if compact { "" } else { text };
     if ui.add(theme::tool_button(icon::ARROW_LEFT, label("Back"))).on_hover_text("Close the merge tool").clicked() {
         close(tool, actions);
     }
     ui.separator();
-    ui.add(egui::Label::new(RichText::new(path).family(theme::semibold())).truncate()).on_hover_text(path);
+    file_picker(ui, tool, path, conflicts, actions);
     let (c, n) = (tool.state.conflicts_left(), tool.state.changes_left());
     if c + n == 0 {
         ui.colored_label(theme::SUCCESS, icon::CHECK_CIRCLE).on_hover_text("All changes handled");
@@ -244,17 +314,26 @@ fn dialogs(ui: &mut Ui, tool: &mut MergeTool, path: &str, actions: &mut Vec<Acti
             ui.label("The result has changes that were not saved.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Discard and close").clicked() {
-                    actions.push(Action::CloseMergeTool);
+                let label = match &tool.switch_to {
+                    Some(p) => format!("Discard and open {p}"),
+                    None => "Discard and close".into(),
+                };
+                if ui.button(label).clicked() {
+                    actions.push(match tool.switch_to.take() {
+                        Some(p) => Action::MergeTool(p),
+                        None => Action::CloseMergeTool,
+                    });
                     tool.confirm_close = false;
                 }
                 if ui.button("Keep editing").clicked() {
                     tool.confirm_close = false;
+                    tool.switch_to = None;
                 }
             });
         });
         if modal.should_close() {
             tool.confirm_close = false;
+            tool.switch_to = None;
         }
     }
     if tool.confirm_resolve {
@@ -674,6 +753,37 @@ mod tests {
             Ok(t) => t,
             Err(e) => panic!("{e}"),
         }
+    }
+
+    #[test]
+    fn switching_files_asks_first_when_the_result_is_unsaved() {
+        let ctx = egui::Context::default();
+        let mut st = loaded();
+        st.as_mut().unwrap().conflicts = vec!["f.txt".into(), "g.txt".into()];
+        frame(&ctx, &mut st, vec![]);
+        // nothing edited: straight to the other file
+        let mut actions = Vec::new();
+        switch_file(tool(&mut st), "g.txt", &mut actions);
+        assert!(matches!(actions.as_slice(), [Action::MergeTool(p)] if p == "g.txt"));
+        // edited: ask, and only "Discard and open" goes there
+        tool(&mut st).state.take_all(Side::Ours, 1.0);
+        let mut actions = Vec::new();
+        switch_file(tool(&mut st), "g.txt", &mut actions);
+        assert!(actions.is_empty());
+        let t = tool(&mut st);
+        assert!(t.confirm_close);
+        assert_eq!(t.switch_to.as_deref(), Some("g.txt"));
+        assert!(frame(&ctx, &mut st, vec![]).is_empty(), "the question is shown, nothing done yet");
+    }
+
+    #[test]
+    fn next_file_is_the_first_other_conflict() {
+        let files = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(next_file("a", &files(&["a", "b", "c"])), Some("b"));
+        assert_eq!(next_file("c", &files(&["a", "b", "c"])), Some("a"), "wraps around");
+        assert_eq!(next_file("a", &files(&["b"])), Some("b"), "the open file is already resolved");
+        assert_eq!(next_file("a", &files(&["a"])), None);
+        assert_eq!(next_file("a", &[]), None);
     }
 
     #[test]

@@ -124,6 +124,8 @@ pub struct MergeTool {
     pub set_offset: Option<egui::Vec2>,
     /// Asking before closing with unsaved changes / saving with conflicts left.
     pub confirm_close: bool,
+    /// The file to open instead once the unsaved result may be discarded (with `confirm_close`).
+    pub switch_to: Option<String>,
     pub confirm_resolve: bool,
     /// Highlighting of the result, keyed by a hash of its text.
     pub result_highlight: Option<(u64, Option<Vec<Vec<crate::highlight::Span>>>)>,
@@ -137,11 +139,14 @@ pub struct MergeToolState {
     pub back: View,
     /// Offer the external merge tool (not when Oxigit is itself git's merge tool).
     pub external: bool,
+    /// Conflicted files the merge tool can open (both sides changed), to pick from; kept up to date
+    /// from the repository's status. Empty when Oxigit runs as git's merge tool.
+    pub conflicts: Vec<String>,
 }
 
 impl MergeToolState {
     pub fn new(path: String, back: View) -> Self {
-        MergeToolState { path, tool: None, back, external: true }
+        MergeToolState { path, tool: None, back, external: true, conflicts: Vec::new() }
     }
 
     pub fn accept(&mut self, data: Result<Box<MergeToolData>, String>) {
@@ -156,6 +161,7 @@ impl MergeToolState {
                 offset: egui::Vec2::ZERO,
                 set_offset: None,
                 confirm_close: false,
+                switch_to: None,
                 confirm_resolve: false,
                 result_highlight: None,
             }

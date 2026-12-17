@@ -61,6 +61,8 @@ fn read(path: &Path) -> Result<String, String> {
     }
 }
 
+// one of these exists per window, so the size of the larger variant does not matter
+#[allow(clippy::large_enum_variant)]
 enum Mode {
     Diff { state: Option<DiffToolState>, old: String, new: String, path: String },
     Merge { state: Option<MergeToolState>, merged: PathBuf },

@@ -42,7 +42,13 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Acti
         View::History => history::show(ui, tab, settings, &mut actions),
         View::Compare => compare::show(ui, &mut tab.compare, settings, &mut actions),
         View::DiffTool => difftool::show(ui, &mut tab.diff_tool, &mut actions),
-        View::Merge => merge::show(ui, &mut tab.merge_tool, &mut actions),
+        View::Merge => {
+            if let (Some(m), Some(s)) = (&mut tab.merge_tool, &tab.snapshot) {
+                m.conflicts =
+                    s.status.conflicted.iter().filter(|c| c.ours && c.theirs).map(|c| c.path.clone()).collect();
+            }
+            merge::show(ui, &mut tab.merge_tool, &mut actions)
+        }
         View::Terminal => crate::views::terminal::show(ui, &mut tab.terminals, &tab.path, settings),
     });
     actions
@@ -280,12 +286,31 @@ fn state_banner(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
             if conflicts > 0 && ui.button("Show conflicts").clicked() {
                 actions.push(Action::ShowView(View::Changes));
             }
-            // the first file both sides changed can go straight to the merge tool
-            if let Some(c) = snap.status.conflicted.iter().find(|c| c.ours && c.theirs)
-                && tab.view != View::Merge
-                && ui.button(format!("{}  Resolve {} in merge tool", icon::GIT_MERGE, c.path)).clicked()
-            {
-                actions.push(Action::MergeTool(c.path.clone()));
+            // files both sides changed can go straight to the merge tool: pick one when there are several
+            let mergeable: Vec<&str> =
+                snap.status.conflicted.iter().filter(|c| c.ours && c.theirs).map(|c| c.path.as_str()).collect();
+            if tab.view != View::Merge {
+                match mergeable.as_slice() {
+                    [] => {}
+                    [one] => {
+                        if ui.button(format!("{}  Resolve {one} in merge tool", icon::GIT_MERGE)).clicked() {
+                            actions.push(Action::MergeTool(one.to_string()));
+                        }
+                    }
+                    many => {
+                        ui.menu_button(
+                            format!("{}  Resolve in merge tool  {}", icon::GIT_MERGE, icon::CARET_DOWN),
+                            |ui| {
+                                for p in many {
+                                    if ui.button(*p).clicked() {
+                                        actions.push(Action::MergeTool(p.to_string()));
+                                        ui.close();
+                                    }
+                                }
+                            },
+                        );
+                    }
+                }
             }
         });
     });
