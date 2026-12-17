@@ -9,7 +9,7 @@ use crate::theme;
 use crate::util;
 use crate::views::diff::{self, DiffMode};
 
-pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &Settings, actions: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &mut Settings, actions: &mut Vec<Action>) {
     let Some(state) = compare.as_mut() else {
         ui.centered_and_justified(|ui| {
             ui.weak("Nothing to compare. Right-click a branch or tag and choose \"Compare with HEAD\".")
@@ -61,12 +61,14 @@ pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &Settings
                     *selected_file = i;
                 }
                 r.inner.context_menu(|ui| {
+                    let from = data.merge_base.clone().unwrap_or_else(|| data.base.clone());
+                    let target = DiffTarget::Range { from, to: data.other.clone() };
                     if ui.button("Open in diff tool").clicked() {
-                        let from = data.merge_base.clone().unwrap_or_else(|| data.base.clone());
-                        actions.push(Action::DiffTool {
-                            target: DiffTarget::Range { from, to: data.other.clone() },
-                            path: f.diff.path.clone(),
-                        });
+                        actions.push(Action::DiffTool { target: target.clone(), path: f.diff.path.clone() });
+                        ui.close();
+                    }
+                    if ui.button("Open in external diff tool").clicked() {
+                        actions.push(Action::ExternalDiffTool { target, path: f.diff.path.clone() });
                         ui.close();
                     }
                     if ui.button("Copy path").clicked() {
@@ -80,7 +82,7 @@ pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &Settings
     egui::CentralPanel::default_margins().show(ui, |ui| match data.files.get(*selected_file) {
         Some(d) => {
             let mut none = Default::default();
-            diff::show(ui, d, DiffMode::ReadOnly, &mut none, settings.dark, actions);
+            diff::show(ui, d, DiffMode::ReadOnly, &mut none, settings, actions);
         }
         None => {
             ui.centered_and_justified(|ui| ui.weak(format!("{} brings no changes", data.other)));
@@ -153,8 +155,8 @@ mod tests {
         let ctx = egui::Context::default();
         let mut state = state;
         let mut actions = Vec::new();
-        let settings = Settings::default();
-        let mut out = ctx.run_ui(Default::default(), |ui| show(ui, &mut state, &settings, &mut actions));
+        let mut settings = Settings::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| show(ui, &mut state, &mut settings, &mut actions));
         out.textures_delta.clear();
         actions
     }
@@ -182,6 +184,7 @@ mod tests {
                     truncated: false,
                 },
                 highlight: None,
+                split: vec![],
             }],
         });
         assert!(render(Some(s)).is_empty());

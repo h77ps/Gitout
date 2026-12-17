@@ -134,9 +134,9 @@ impl Repo {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                     Err(e) => return Err(e.into()),
                 };
-                (index_text()?, new, "Staged".to_string(), "Working tree".to_string())
+                (index_text()?, new, "Index".to_string(), "Working tree".to_string())
             }
-            DiffTarget::Staged => (head_text()?, index_text()?, "HEAD".into(), "Staged".into()),
+            DiffTarget::Staged => (head_text()?, index_text()?, "HEAD".into(), "Index".into()),
             DiffTarget::Commit(rev) => {
                 let commit = repo.revparse_single(rev)?.peel_to_commit()?;
                 let old = match commit.parents().next() {

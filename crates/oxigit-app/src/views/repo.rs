@@ -10,7 +10,7 @@ use crate::settings::Settings;
 use crate::tab::{Action, RepoTab, View};
 use crate::theme;
 use crate::util;
-use crate::views::{changes, compare, history, sidebar};
+use crate::views::{changes, compare, difftool, history, sidebar};
 
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -41,6 +41,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Acti
         View::Changes => changes::show(ui, tab, settings, &mut actions),
         View::History => history::show(ui, tab, settings, &mut actions),
         View::Compare => compare::show(ui, &mut tab.compare, settings, &mut actions),
+        View::DiffTool => difftool::show(ui, &mut tab.diff_tool, &mut actions),
     });
     actions
 }

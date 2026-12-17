@@ -31,6 +31,45 @@ fn theme(dark: bool) -> &'static Theme {
     &ts.themes[if dark { "base16-eighties.dark" } else { "InspiredGitHub" }]
 }
 
+/// The syntax for a path, or `None` for plain text and unknown types.
+fn syntax_for(path: &str) -> Option<&'static syntect::parsing::SyntaxReference> {
+    let ss = syntaxes();
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("");
+    let file_name = std::path::Path::new(path).file_name().and_then(|e| e.to_str()).unwrap_or("");
+    let syntax = ss.find_syntax_by_extension(ext).or_else(|| ss.find_syntax_by_extension(file_name))?;
+    (syntax.name != "Plain Text").then_some(syntax)
+}
+
+/// Whole files with more lines than this are not highlighted.
+const MAX_FILE_LINES: usize = 30_000;
+
+/// Highlights the lines of a whole file (lines without terminators), one span list per line.
+pub fn highlight_lines(path: &str, lines: &[String], dark: bool) -> Option<Vec<Vec<Span>>> {
+    if lines.len() > MAX_FILE_LINES {
+        return None;
+    }
+    let (ss, syntax) = (syntaxes(), syntax_for(path)?);
+    let mut h = HighlightLines::new(syntax, theme(dark));
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let text = format!("{line}\n");
+        let ranges = h.highlight_line(&text, ss).ok()?;
+        out.push(
+            ranges
+                .into_iter()
+                .filter_map(|(style, s)| {
+                    let s = s.strip_suffix('\n').unwrap_or(s);
+                    (!s.is_empty()).then(|| Span {
+                        text: s.to_string(),
+                        color: [style.foreground.r, style.foreground.g, style.foreground.b],
+                    })
+                })
+                .collect(),
+        );
+    }
+    Some(out)
+}
+
 /// Highlights a diff. Old and new sides are highlighted with separate parser
 /// states so multi-line constructs stay coherent on each side.
 pub fn highlight_diff(diff: &FileDiff, dark: bool) -> Option<Highlighted> {
@@ -38,12 +77,7 @@ pub fn highlight_diff(diff: &FileDiff, dark: bool) -> Option<Highlighted> {
         return None;
     }
     let ss = syntaxes();
-    let ext = std::path::Path::new(&diff.path).extension().and_then(|e| e.to_str()).unwrap_or("");
-    let file_name = std::path::Path::new(&diff.path).file_name().and_then(|e| e.to_str()).unwrap_or("");
-    let syntax = ss.find_syntax_by_extension(ext).or_else(|| ss.find_syntax_by_extension(file_name))?;
-    if syntax.name == "Plain Text" {
-        return None;
-    }
+    let syntax = syntax_for(&diff.path)?;
     let th = theme(dark);
     let mut out = Vec::with_capacity(diff.hunks.len());
     for hunk in &diff.hunks {
@@ -105,6 +139,19 @@ mod tests {
                 ],
             }],
         }
+    }
+
+    #[test]
+    fn highlights_whole_files_line_by_line() {
+        let lines: Vec<String> = ["/* a", "b */ fn x() {}", ""].map(String::from).into();
+        let h = highlight_lines("x.rs", &lines, true).unwrap();
+        assert_eq!(h.len(), 3);
+        for (spans, line) in h.iter().zip(&lines) {
+            assert_eq!(spans.iter().map(|s| s.text.as_str()).collect::<String>(), *line);
+        }
+        // the comment opened on line 1 is still a comment on line 2
+        assert_eq!(h[0][0].color, h[1][0].color);
+        assert!(highlight_lines("notes.txt", &lines, true).is_none());
     }
 
     #[test]

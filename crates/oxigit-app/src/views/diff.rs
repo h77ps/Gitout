@@ -8,8 +8,10 @@ use oxigit_core::model::{FileDiff, LineKind};
 use oxigit_core::patch::{self, PatchMode};
 
 use crate::dialogs::Dialog;
+use crate::settings::Settings;
 use crate::tab::Action;
 use crate::theme;
+use crate::views::sxs::{self, Cell, RowView, SplitRow};
 use crate::worker::DiffData;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,9 +53,10 @@ pub fn show(
     data: &DiffData,
     mode: DiffMode,
     selection: &mut BTreeSet<(usize, usize)>,
-    dark: bool,
+    settings: &mut Settings,
     actions: &mut Vec<Action>,
 ) {
+    let dark = settings.dark;
     let diff = &data.diff;
     let colors = theme::diff_colors(dark);
     let partial = mode != DiffMode::ReadOnly && patch::supports_partial(diff);
@@ -70,6 +73,8 @@ pub fn show(
         ui.label(RichText::new(format!("+{a}")).color(colors.added_fg));
         ui.label(RichText::new(format!("-{r}")).color(colors.removed_fg));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            layout_toggle(ui, &mut settings.diff_side_by_side, selection);
+            ui.separator();
             let path = vec![diff.path.clone()];
             match mode {
                 DiffMode::Unstaged => {
@@ -90,7 +95,8 @@ pub fn show(
         });
     });
 
-    if partial && !selection.is_empty() {
+    let split = settings.diff_side_by_side;
+    if partial && !split && !selection.is_empty() {
         ui.horizontal(|ui| {
             ui.label(format!("{} line(s) selected", selection.len()));
             match mode {
@@ -119,6 +125,8 @@ pub fn show(
                 selection.clear();
             }
         });
+    } else if partial && split {
+        ui.weak("Use the hunk buttons, or switch to Unified to stage single lines.");
     } else if partial {
         ui.weak("Click lines to select them for partial staging; use hunk buttons for whole hunks.");
     }
@@ -136,6 +144,10 @@ pub fn show(
         ui.colored_label(theme::WARNING, "Diff is too large; showing only the beginning.");
     }
 
+    if split {
+        show_split(ui, data, mode, partial, actions);
+        return;
+    }
     let rows = diff_rows(diff);
     let font = FontId::monospace(12.5);
     let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 4.0;
@@ -167,30 +179,7 @@ pub fn show(
                         child.label(RichText::new(&hunk.header).font(font.clone()).color(colors.lineno));
                         if partial {
                             child.add_space(16.0);
-                            let small =
-                                |t: &str| egui::Button::new(RichText::new(t).small()).min_size(vec2(0.0, row_h - 4.0));
-                            match mode {
-                                DiffMode::Unstaged => {
-                                    if child.add(small("Stage hunk")).clicked()
-                                        && let Some(op) = patch::hunk_op(diff, h, PatchMode::Stage)
-                                    {
-                                        actions.push(Action::Run(op));
-                                    }
-                                    if child.add(small("Discard hunk")).clicked()
-                                        && let Some(op) = patch::hunk_op(diff, h, PatchMode::Discard)
-                                    {
-                                        actions.push(confirm_discard(op, "this hunk"));
-                                    }
-                                }
-                                DiffMode::Staged => {
-                                    if child.add(small("Unstage hunk")).clicked()
-                                        && let Some(op) = patch::hunk_op(diff, h, PatchMode::Unstage)
-                                    {
-                                        actions.push(Action::Run(op));
-                                    }
-                                }
-                                DiffMode::ReadOnly => {}
-                            }
+                            hunk_buttons(&mut child, diff, h, mode, row_h, actions);
                         }
                     }
                     DiffRow::Line(h, l) => {
@@ -268,6 +257,93 @@ pub fn show(
             }
         },
     );
+}
+
+/// Stage / unstage / discard buttons for a hunk header.
+fn hunk_buttons(ui: &mut Ui, diff: &FileDiff, h: usize, mode: DiffMode, row_h: f32, actions: &mut Vec<Action>) {
+    let small = |t: &str| egui::Button::new(RichText::new(t).small()).min_size(vec2(0.0, row_h - 4.0));
+    match mode {
+        DiffMode::Unstaged => {
+            if ui.add(small("Stage hunk")).clicked()
+                && let Some(op) = patch::hunk_op(diff, h, PatchMode::Stage)
+            {
+                actions.push(Action::Run(op));
+            }
+            if ui.add(small("Discard hunk")).clicked()
+                && let Some(op) = patch::hunk_op(diff, h, PatchMode::Discard)
+            {
+                actions.push(confirm_discard(op, "this hunk"));
+            }
+        }
+        DiffMode::Staged => {
+            if ui.add(small("Unstage hunk")).clicked()
+                && let Some(op) = patch::hunk_op(diff, h, PatchMode::Unstage)
+            {
+                actions.push(Action::Run(op));
+            }
+        }
+        DiffMode::ReadOnly => {}
+    }
+}
+
+/// Unified / Side-by-side switch. Line selection only works in unified mode, so switching clears it.
+fn layout_toggle(ui: &mut Ui, side_by_side: &mut bool, selection: &mut BTreeSet<(usize, usize)>) {
+    use egui_phosphor::regular as icon;
+    let before = *side_by_side;
+    ui.selectable_value(side_by_side, true, icon::COLUMNS).on_hover_text("Side by side");
+    ui.selectable_value(side_by_side, false, icon::ROWS).on_hover_text("Unified (select single lines to stage)");
+    if *side_by_side != before {
+        selection.clear();
+    }
+}
+
+fn split_cell<'a>(
+    data: &'a DiffData,
+    (h, l): (usize, usize),
+    old: bool,
+    words: &'a [std::ops::Range<usize>],
+) -> Cell<'a> {
+    let line = &data.diff.hunks[h].lines[l];
+    Cell {
+        lineno: if old { line.old_lineno } else { line.new_lineno },
+        text: line.content.as_str(),
+        spans: data.highlight.as_ref().and_then(|hl| hl.get(h)).and_then(|v| v.get(l)).map(Vec::as_slice),
+        words,
+    }
+}
+
+/// The hunks side by side.
+fn show_split(ui: &mut Ui, data: &DiffData, mode: DiffMode, partial: bool, actions: &mut Vec<Action>) {
+    let diff = &data.diff;
+    let lines = || diff.hunks.iter().flat_map(|h| &h.lines);
+    let max_lineno = lines().filter_map(|l| l.new_lineno.max(l.old_lineno)).max().unwrap_or(0);
+    let max_chars = lines().map(|l| l.content.len()).max().unwrap_or(0);
+    let id = ui.make_persistent_id(("split_h", &diff.path));
+    let mut h_offset: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+    sxs::show(
+        ui,
+        ("split", &diff.path),
+        data.split.len(),
+        max_lineno,
+        max_chars,
+        None,
+        &mut h_offset,
+        |i| match &data.split[i] {
+            SplitRow::Header(h) => RowView::Header { text: &diff.hunks[*h].header, index: *h },
+            SplitRow::Line { kind, old, new, old_words, new_words } => RowView::Line {
+                kind: *kind,
+                old: old.map(|o| split_cell(data, o, true, old_words)),
+                new: new.map(|n| split_cell(data, n, false, new_words)),
+                current: false,
+            },
+        },
+        |ui, h, row_h| {
+            if partial {
+                hunk_buttons(ui, diff, h, mode, row_h, actions);
+            }
+        },
+    );
+    ui.data_mut(|d| d.insert_temp(id, h_offset));
 }
 
 fn line_job(

@@ -27,6 +27,8 @@ pub struct Settings {
     pub merge_tool: String,
     /// Show working-copy changes grouped by folder instead of as a flat list.
     pub changes_tree: bool,
+    /// Show diff panes side by side instead of unified.
+    pub diff_side_by_side: bool,
     /// Command that opens a repository in an editor or IDE; empty uses `editor::DEFAULT`.
     pub editor: String,
     /// Favorite branches, keyed by the repository's main worktree path.
@@ -55,6 +57,7 @@ impl Default for Settings {
             diff_tool: String::new(),
             merge_tool: String::new(),
             changes_tree: false,
+            diff_side_by_side: false,
             editor: String::new(),
             favorite_branches: BTreeMap::new(),
         }

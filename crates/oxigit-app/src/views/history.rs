@@ -156,7 +156,7 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut V
     }
 }
 
-pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
     egui::Panel::bottom("commit_detail")
         .resizable(true)
         .default_size(ui.available_height() * 0.45)
@@ -394,7 +394,7 @@ fn cherry_pick_many(log: &LogData, order: Vec<String>) -> Action {
     })
 }
 
-fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec<Action>) {
+fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
     let Some(sel) = &tab.selected_commit else {
         ui.centered_and_justified(|ui| ui.weak("Select a commit to see its details"));
         return;
@@ -459,11 +459,13 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
                             .push(Action::Run(Op::CheckoutFileAt { rev: info.id.clone(), path: f.diff.path.clone() }));
                         ui.close();
                     }
+                    let target = DiffTarget::Commit(info.id.clone());
                     if ui.button("Open in diff tool").clicked() {
-                        actions.push(Action::DiffTool {
-                            target: DiffTarget::Commit(info.id.clone()),
-                            path: f.diff.path.clone(),
-                        });
+                        actions.push(Action::DiffTool { target: target.clone(), path: f.diff.path.clone() });
+                        ui.close();
+                    }
+                    if ui.button("Open in external diff tool").clicked() {
+                        actions.push(Action::ExternalDiffTool { target, path: f.diff.path.clone() });
                         ui.close();
                     }
                     if ui.button("Copy path").clicked() {
@@ -477,7 +479,7 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
     egui::CentralPanel::default_margins().show(ui, |ui| match files.get(*selected_file) {
         Some(d) => {
             let mut none = Default::default();
-            diff::show(ui, d, DiffMode::ReadOnly, &mut none, settings.dark, actions);
+            diff::show(ui, d, DiffMode::ReadOnly, &mut none, settings, actions);
         }
         None => {
             ui.weak("No file changes");

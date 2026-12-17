@@ -31,7 +31,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
         match &tab.working_diff {
             Some(d) => {
                 let mode = if conflicted { DiffMode::ReadOnly } else { mode };
-                diff::show(ui, d, mode, &mut tab.line_selection, settings.dark, actions)
+                diff::show(ui, d, mode, &mut tab.line_selection, settings, actions)
             }
             None => {
                 ui.weak("No changes to show");
@@ -196,9 +196,13 @@ impl EntryList<'_> {
                 }
             }
             ui.separator();
-            if (staged || e.kind != ChangeKind::Untracked) && ui.button("Open in diff tool").clicked() {
-                let target = if staged { DiffTarget::Staged } else { DiffTarget::Unstaged };
-                actions.push(Action::DiffTool { target, path: e.path.clone() });
+            let target = if staged { DiffTarget::Staged } else { DiffTarget::Unstaged };
+            if ui.button("Open in diff tool").clicked() {
+                actions.push(Action::DiffTool { target: target.clone(), path: e.path.clone() });
+                ui.close();
+            }
+            if (staged || e.kind != ChangeKind::Untracked) && ui.button("Open in external diff tool").clicked() {
+                actions.push(Action::ExternalDiffTool { target, path: e.path.clone() });
                 ui.close();
             }
             if ui.button("Copy path").clicked() {

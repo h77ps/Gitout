@@ -8,7 +8,10 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use oxigit_core::model::{CommitInfo, DiffTarget, FileDiff, LogData, RepoSnapshot, TodoItem};
 use oxigit_core::{CommandRecord, Op, Repo};
 
-use crate::highlight::{self, Highlighted};
+use crate::highlight::{self, Highlighted, Span};
+use crate::views::sxs::{self, SplitRow};
+use oxigit_core::model::FileVersions;
+use oxigit_core::textdiff::{self, SideBySide};
 
 #[derive(Debug, Clone)]
 pub enum Request {
@@ -28,6 +31,12 @@ pub enum Request {
     LoadCompare {
         base: String,
         other: String,
+    },
+    /// Load both versions of a file for the built-in diff tool.
+    LoadFileVersions {
+        target: DiffTarget,
+        path: String,
+        ignore_whitespace: bool,
     },
     /// Open a file in the external diff tool, without waiting for it.
     LaunchDiffTool {
@@ -58,6 +67,49 @@ impl Default for Options {
 pub struct DiffData {
     pub diff: FileDiff,
     pub highlight: Option<Highlighted>,
+    /// Rows for side-by-side display.
+    pub split: Vec<SplitRow>,
+}
+
+/// Both versions of a file, aligned for the built-in diff tool.
+#[derive(Debug, Clone)]
+pub struct FileToolData {
+    pub old_label: String,
+    pub new_label: String,
+    /// Whether each side exists (a missing side shows as empty).
+    pub old_exists: bool,
+    pub new_exists: bool,
+    /// Lines without terminators.
+    pub old_lines: Vec<String>,
+    pub new_lines: Vec<String>,
+    pub old_highlight: Option<Vec<Vec<Span>>>,
+    pub new_highlight: Option<Vec<Vec<Span>>>,
+    pub rows: SideBySide,
+    pub max_chars: usize,
+}
+
+impl FileToolData {
+    pub fn build(v: FileVersions, ignore_whitespace: bool, o: &Options) -> FileToolData {
+        let (old, new) = (v.old.as_deref().unwrap_or(""), v.new.as_deref().unwrap_or(""));
+        let lines = |t: &str| -> Vec<String> {
+            textdiff::split_lines(t).into_iter().map(|l| textdiff::display_line(l).to_string()).collect()
+        };
+        let (old_lines, new_lines) = (lines(old), lines(new));
+        let hl = |l: &[String]| if o.highlight { highlight::highlight_lines(&v.path, l, o.dark) } else { None };
+        let max_chars = sxs::max_chars(old_lines.iter().chain(&new_lines).map(String::as_str));
+        FileToolData {
+            rows: textdiff::side_by_side(old, new, ignore_whitespace),
+            old_highlight: hl(&old_lines),
+            new_highlight: hl(&new_lines),
+            old_exists: v.old.is_some(),
+            new_exists: v.new.is_some(),
+            old_label: v.old_label,
+            new_label: v.new_label,
+            old_lines,
+            new_lines,
+            max_chars,
+        }
+    }
 }
 
 /// A comparison with its diffs prepared for rendering.
@@ -79,6 +131,7 @@ pub enum Response {
     Log(Box<LogData>),
     Commit { info: Box<CommitInfo>, files: Vec<DiffData> },
     WorkingDiff { path: String, staged: bool, diff: Option<DiffData> },
+    FileTool { target: DiffTarget, path: String, data: Result<Box<FileToolData>, String> },
     RebaseTodo { base: Option<String>, items: Vec<TodoItem> },
     Compare(Box<CompareData>),
     OpStarted(String),
@@ -138,7 +191,8 @@ impl Worker {
 
 fn diff_data(diff: FileDiff, o: &Options) -> DiffData {
     let hl = if o.highlight { highlight::highlight_diff(&diff, o.dark) } else { None };
-    DiffData { diff, highlight: hl }
+    let split = sxs::split_rows(&diff);
+    DiffData { diff, highlight: hl, split }
 }
 
 fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response>, notify: Notify) {
@@ -199,6 +253,13 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     }))),
                     Err(e) => send(Response::Error(e.to_string())),
                 },
+                Request::LoadFileVersions { target, path, ignore_whitespace } => {
+                    let data = repo
+                        .file_versions(&target, &path)
+                        .map(|v| Box::new(FileToolData::build(v, ignore_whitespace, &opts)))
+                        .map_err(|e| e.to_string());
+                    send(Response::FileTool { target, path, data });
+                }
                 Request::LaunchDiffTool { target, path, tool } => {
                     match repo.launch_difftool(&target, &path, tool.as_deref()) {
                         Ok(handle) => {

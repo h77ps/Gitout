@@ -104,9 +104,7 @@ pub fn side_by_side(old: &str, new: &str, ignore_whitespace: bool) -> SideBySide
 fn push_change(out: &mut SideBySide, o: &[&str], n: &[&str], old: Range<usize>, new: Range<usize>) {
     let change = out.changes.len();
     let start = out.rows.len();
-    for i in 0..old.len().max(new.len()) {
-        let (a, b) = (old.start + i, new.start + i);
-        let (a, b) = ((a < old.end).then_some(a), (b < new.end).then_some(b));
+    let mut row = |a: Option<usize>, b: Option<usize>| {
         let (kind, old_words, new_words) = match (a, b) {
             (Some(a), Some(b)) => {
                 let (ow, nw) = word_diff(display_line(o[a]), display_line(n[b]));
@@ -116,8 +114,94 @@ fn push_change(out: &mut SideBySide, o: &[&str], n: &[&str], old: Range<usize>, 
             _ => (RowKind::Added, vec![], vec![]),
         };
         out.rows.push(Row { kind, old: a, new: b, change: Some(change), old_words, new_words });
+    };
+    for (a, b) in align_block(&o[old.clone()], &n[new.clone()]) {
+        row(a.map(|a| old.start + a), b.map(|b| new.start + b));
     }
     out.changes.push(start..out.rows.len());
+}
+
+/// Rows for a replaced block: similar lines side by side, the rest with a filler opposite.
+/// Indices are relative to the block.
+pub fn align_block(old: &[&str], new: &[&str]) -> Vec<(Option<usize>, Option<usize>)> {
+    let mut rows = Vec::with_capacity(old.len().max(new.len()));
+    let (mut i, mut j) = (0, 0);
+    for (a, b) in pair_lines(old, new, 0..old.len(), 0..new.len()) {
+        rows.extend((i..a).map(|a| (Some(a), None)));
+        rows.extend((j..b).map(|b| (None, Some(b))));
+        rows.push((Some(a), Some(b)));
+        (i, j) = (a + 1, b + 1);
+    }
+    rows.extend((i..old.len()).map(|a| (Some(a), None)));
+    rows.extend((j..new.len()).map(|b| (None, Some(b))));
+    rows
+}
+
+/// Lines at least this similar are shown next to each other.
+const PAIR_THRESHOLD: f32 = 0.4;
+/// Bigger blocks pair lines by position (the alignment is quadratic).
+const MAX_PAIRING: usize = 150;
+
+/// Pairs lines of a replaced block, in order. Blocks of different sizes maximise total similarity.
+fn pair_lines(o: &[&str], n: &[&str], old: Range<usize>, new: Range<usize>) -> Vec<(usize, usize)> {
+    let (h, w) = (old.len(), new.len());
+    if h == 0 || w == 0 {
+        return vec![];
+    }
+    // same size: almost always an in-place edit; very large: too costly to align
+    if h == w || h > MAX_PAIRING || w > MAX_PAIRING {
+        return old.zip(new).collect();
+    }
+    let sim: Vec<Vec<f32>> = old
+        .clone()
+        .map(|a| new.clone().map(|b| similarity(display_line(o[a]), display_line(n[b]))).collect())
+        .collect();
+    // best[i][j]: best total for the first i old and j new lines
+    let mut best = vec![vec![0f32; w + 1]; h + 1];
+    for i in 1..=h {
+        for j in 1..=w {
+            let s = sim[i - 1][j - 1];
+            let diag = if s >= PAIR_THRESHOLD { best[i - 1][j - 1] + s } else { f32::MIN };
+            best[i][j] = best[i - 1][j].max(best[i][j - 1]).max(diag);
+        }
+    }
+    let mut pairs = Vec::new();
+    let (mut i, mut j) = (h, w);
+    while i > 0 && j > 0 {
+        let s = sim[i - 1][j - 1];
+        if s >= PAIR_THRESHOLD && best[i][j] == best[i - 1][j - 1] + s {
+            pairs.push((old.start + i - 1, new.start + j - 1));
+            i -= 1;
+            j -= 1;
+        } else if best[i][j] == best[i - 1][j] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    pairs.reverse();
+    if pairs.is_empty() {
+        // nothing alike: keep the block compact by pairing in order
+        return old.zip(new).collect();
+    }
+    pairs
+}
+
+/// How alike two lines are, from 0 to 1, comparing words and ignoring indentation.
+pub fn similarity(a: &str, b: &str) -> f32 {
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() && b.is_empty() {
+        return 1.0;
+    }
+    let (ta, tb) = (tokens(a), tokens(b));
+    let common: usize = capture_diff_slices(Algorithm::Myers, &ta, &tb)
+        .into_iter()
+        .map(|op| match op {
+            DiffOp::Equal { old_index, len, .. } => ta[old_index..old_index + len].iter().map(|t| t.len()).sum(),
+            _ => 0,
+        })
+        .sum();
+    2.0 * common as f32 / (a.len() + b.len()) as f32
 }
 
 /// Splits a line into words, runs of whitespace, and single punctuation characters.
@@ -243,6 +327,22 @@ mod tests {
         assert_eq!(kinds(&side_by_side("f(a, b)\n", "f(a,  b)\n", true)), "=");
         assert!(side_by_side("", "", false).rows.is_empty());
         assert_eq!(kinds(&side_by_side("", "x\n", false)), "+");
+    }
+
+    #[test]
+    fn replaced_lines_pair_with_the_most_similar_line() {
+        let old = "a\nprintln!(\"total: {}\", n);\nz\n";
+        let new = "a\nlet total: usize = sum();\nlet avg = 2;\nprintln!(\"total: {total}\", n);\nz\n";
+        let s = side_by_side(old, new, false);
+        assert_eq!(kinds(&s), "=++~=");
+        assert_eq!((s.rows[3].old, s.rows[3].new), (Some(1), Some(3)));
+        assert_eq!(s.changes, vec![1..4], "still one change");
+
+        // nothing similar: lines pair in order
+        let s = side_by_side("a\nxxxx yyyy\nz\n", "a\n1234\n5678\nz\n", false);
+        assert_eq!(kinds(&s), "=~+=");
+        // indentation alone does not make lines different
+        assert!(similarity("    foo(bar);", "foo(bar);") > 0.9);
     }
 
     #[test]

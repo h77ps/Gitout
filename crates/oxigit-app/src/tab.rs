@@ -11,13 +11,15 @@ use crate::dialogs::Dialog;
 use crate::settings::Settings;
 use crate::views::rebase::RebaseEditor;
 use crate::watcher::RepoWatcher;
-use crate::worker::{CompareData, DiffData, Request, Response, Worker};
+use crate::worker::{CompareData, DiffData, FileToolData, Request, Response, Worker};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Changes,
     History,
     Compare,
+    /// The built-in side-by-side diff tool.
+    DiffTool,
 }
 
 /// Something a view asked for; processed after drawing.
@@ -35,11 +37,19 @@ pub enum Action {
     ShowView(View),
     /// Compare a ref with HEAD.
     Compare(String),
-    /// Open a file in the external diff tool.
+    /// Open a file in the built-in diff tool.
     DiffTool {
         target: DiffTarget,
         path: String,
     },
+    /// Open a file in the external diff tool.
+    ExternalDiffTool {
+        target: DiffTarget,
+        path: String,
+    },
+    /// Load the diff tool's file again (after an option changed).
+    ReloadDiffTool,
+    CloseDiffTool,
     /// Resolve a conflicted file in the external merge tool.
     MergeTool(String),
     /// Close the comparison and return to history.
@@ -92,6 +102,83 @@ pub struct CommitDetail {
     pub selected_file: usize,
 }
 
+/// The file shown in [`View::DiffTool`].
+pub struct DiffToolState {
+    pub target: DiffTarget,
+    pub path: String,
+    pub ignore_whitespace: bool,
+    /// `None` while loading.
+    pub data: Option<Result<Box<FileToolData>, String>>,
+    /// The change last jumped to.
+    pub current: Option<usize>,
+    /// A row to scroll to on the next frame.
+    pub scroll_to: Option<usize>,
+    /// First visible row, from the last frame.
+    pub top_row: usize,
+    pub h_offset: f32,
+    /// The view to return to on close.
+    pub back: View,
+}
+
+impl DiffToolState {
+    pub fn new(target: DiffTarget, path: String, back: View) -> Self {
+        DiffToolState {
+            target,
+            path,
+            ignore_whitespace: false,
+            data: None,
+            current: None,
+            scroll_to: None,
+            top_row: 0,
+            h_offset: 0.0,
+            back,
+        }
+    }
+
+    pub fn request(&self) -> Request {
+        Request::LoadFileVersions {
+            target: self.target.clone(),
+            path: self.path.clone(),
+            ignore_whitespace: self.ignore_whitespace,
+        }
+    }
+
+    /// Takes loaded data; on first load, jumps to the first change.
+    pub fn accept(&mut self, data: Result<Box<FileToolData>, String>) {
+        let first_load = self.data.is_none();
+        if let Ok(d) = &data {
+            if first_load && !d.rows.changes.is_empty() {
+                self.current = Some(0);
+                self.scroll_to = Some(d.rows.changes[0].start);
+            } else if self.current.is_some_and(|c| c >= d.rows.changes.len()) {
+                self.current = d.rows.changes.len().checked_sub(1);
+            }
+        }
+        self.data = Some(data);
+    }
+
+    /// Moves to the next (`forward`) or previous change, relative to the current change or,
+    /// when the user has scrolled elsewhere, to what is on screen.
+    pub fn step(&mut self, forward: bool) {
+        let Some(Ok(d)) = &self.data else { return };
+        let changes = &d.rows.changes;
+        if changes.is_empty() {
+            return;
+        }
+        let on_screen = |c: usize| changes[c].start >= self.top_row && changes[c].start < self.top_row + 40;
+        let next = match self.current.filter(|c| on_screen(*c) || self.scroll_to.is_some()) {
+            Some(c) if forward => (c + 1 < changes.len()).then_some(c + 1),
+            Some(c) => c.checked_sub(1),
+            None if forward => changes.iter().position(|r| r.start > self.top_row),
+            None => changes.iter().rposition(|r| r.start < self.top_row),
+        };
+        if let Some(n) = next {
+            self.current = Some(n);
+            self.scroll_to = Some(changes[n].start);
+        }
+    }
+}
+
 /// The comparison shown in [`View::Compare`].
 pub struct CompareState {
     /// The ref being compared with HEAD.
@@ -139,6 +226,7 @@ pub struct RepoTab {
     pub selected_commit: Option<String>,
     pub commit_detail: Option<CommitDetail>,
     pub compare: Option<CompareState>,
+    pub diff_tool: Option<DiffToolState>,
     /// Commits marked with Ctrl/Shift+click in history (for cherry-picking several).
     pub picked: BTreeSet<String>,
     pub scroll_to_selected: bool,
@@ -190,6 +278,7 @@ impl RepoTab {
             selected_commit: None,
             commit_detail: None,
             compare: None,
+            diff_tool: None,
             picked: BTreeSet::new(),
             scroll_to_selected: false,
             history_filter: String::new(),
@@ -232,6 +321,12 @@ impl RepoTab {
             Response::Snapshot(s) => {
                 self.snapshot = Some(*s);
                 self.revalidate_selected_change();
+                // the working tree or index may have changed under the diff tool
+                if let Some(d) = &self.diff_tool
+                    && matches!(d.target, DiffTarget::Unstaged | DiffTarget::Staged)
+                {
+                    self.send(d.request());
+                }
             }
             Response::Log(l) => {
                 if let Some(sel) = &self.selected_commit
@@ -258,6 +353,11 @@ impl RepoTab {
                         info: *info,
                         files,
                     });
+                }
+            }
+            Response::FileTool { target, path, data } => {
+                if let Some(d) = self.diff_tool.as_mut().filter(|d| d.target == target && d.path == path) {
+                    d.accept(data);
                 }
             }
             Response::WorkingDiff { path, staged, diff } => {
@@ -348,6 +448,27 @@ impl RepoTab {
             match a {
                 Action::Run(op) => self.send(Request::Run(op)),
                 Action::DiffTool { target, path } => {
+                    let back = if self.view == View::DiffTool {
+                        self.diff_tool.as_ref().map(|d| d.back).unwrap_or(View::Changes)
+                    } else {
+                        self.view
+                    };
+                    let state = DiffToolState::new(target, path, back);
+                    self.send(state.request());
+                    self.diff_tool = Some(state);
+                    self.view = View::DiffTool;
+                }
+                Action::ReloadDiffTool => {
+                    if let Some(d) = &self.diff_tool {
+                        self.send(d.request());
+                    }
+                }
+                Action::CloseDiffTool => {
+                    if let Some(d) = self.diff_tool.take() {
+                        self.view = d.back;
+                    }
+                }
+                Action::ExternalDiffTool { target, path } => {
                     self.send(Request::LaunchDiffTool {
                         target,
                         path,
@@ -463,6 +584,68 @@ pub fn clean_error(e: &str) -> String {
 mod tests {
     use super::*;
 
+    fn tool_with(old: &str, new: &str) -> DiffToolState {
+        let v = oxigit_core::model::FileVersions {
+            path: "f.txt".into(),
+            old: Some(old.into()),
+            new: Some(new.into()),
+            old_label: "a".into(),
+            new_label: "b".into(),
+        };
+        let mut st = DiffToolState::new(DiffTarget::Unstaged, "f.txt".into(), View::History);
+        st.accept(Ok(Box::new(FileToolData::build(v, false, &Default::default()))));
+        st
+    }
+
+    #[test]
+    fn diff_tool_opens_on_the_first_change_and_steps_through_them() {
+        // changes at rows 1, 3 and 60
+        let old: String = (0..70).map(|i| format!("l{i}\n")).collect();
+        let new = old.replace("l1\n", "X\n").replace("l3\n", "Y\n").replace("l60\n", "Z\n");
+        let mut st = tool_with(&old, &new);
+        assert_eq!((st.current, st.scroll_to), (Some(0), Some(1)));
+        st.step(true);
+        assert_eq!((st.current, st.scroll_to), (Some(1), Some(3)));
+        st.step(true);
+        st.step(true);
+        assert_eq!((st.current, st.scroll_to), (Some(2), Some(60)), "stops at the last change");
+        st.step(false);
+        assert_eq!(st.current, Some(1));
+
+        // after scrolling away from the current change, steps go from what is on screen
+        st.scroll_to = None;
+        st.top_row = 50;
+        st.step(false);
+        assert_eq!(st.current, Some(1), "previous change above row 50");
+        st.scroll_to = None;
+        st.top_row = 50;
+        st.step(true);
+        assert_eq!(st.current, Some(2), "next change below row 50");
+
+        // a reload with fewer changes keeps the index in range and does not jump
+        st.scroll_to = None;
+        st.accept(Ok(Box::new(FileToolData::build(
+            oxigit_core::model::FileVersions {
+                path: "f.txt".into(),
+                old: Some("a\n".into()),
+                new: Some("b\n".into()),
+                old_label: String::new(),
+                new_label: String::new(),
+            },
+            false,
+            &Default::default(),
+        ))));
+        assert_eq!((st.current, st.scroll_to), (Some(0), None));
+    }
+
+    #[test]
+    fn identical_files_have_nothing_to_step_to() {
+        let mut st = tool_with("same\n", "same\n");
+        assert_eq!(st.current, None);
+        st.step(true);
+        assert_eq!((st.current, st.scroll_to), (None, None));
+    }
+
     fn cmp_data(other: &str, paths: &[&str]) -> CompareData {
         let file = |p: &str| DiffData {
             diff: oxigit_core::model::FileDiff {
@@ -474,6 +657,7 @@ mod tests {
                 truncated: false,
             },
             highlight: None,
+            split: vec![],
         };
         CompareData {
             base: "HEAD".into(),
