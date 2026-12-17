@@ -1,6 +1,7 @@
 //! Working copy: conflicts, unstaged and staged files, commit box, diff.
 
 use egui::{RichText, Ui};
+use egui_phosphor::regular as icon;
 use oxigit_core::Op;
 use oxigit_core::model::{ChangeKind, ConflictSide, DiffTarget, RepoState, StatusEntry};
 
@@ -49,7 +50,7 @@ fn split_path(p: &str) -> (&str, &str) {
 fn entry_row(ui: &mut Ui, e: &StatusEntry, selected: bool, show_dir: bool) -> egui::Response {
     let (dir, file) = split_path(&e.path);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(e.kind.letter()).monospace().color(theme::kind_color(e.kind)).strong());
+        theme::kind_badge(ui, e.kind);
         let mut job = egui::text::LayoutJob::default();
         let style = ui.style();
         let strong = style.visuals.strong_text_color();
@@ -69,7 +70,7 @@ fn entry_row(ui: &mut Ui, e: &StatusEntry, selected: bool, show_dir: bool) -> eg
 
 fn section_header(ui: &mut Ui, title: &str, count: usize, add_buttons: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{title} ({count})")).strong());
+        ui.label(theme::section_title(format!("{title}  {count}")));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add_buttons);
     });
 }
@@ -120,7 +121,7 @@ impl EntryList<'_> {
             match n {
                 Node::File { index, .. } => self.file(ui, &self.entries[*index], false, actions),
                 Node::Dir { name, path, children, files } => {
-                    let header = RichText::new(format!("{name}/")).strong();
+                    let header = RichText::new(format!("{}  {name}", icon::FOLDER_SIMPLE));
                     let r = egui::CollapsingHeader::new(header)
                         .id_salt(("changes_dir", self.staged, path.as_str()))
                         .default_open(true)
@@ -210,9 +211,9 @@ impl EntryList<'_> {
 
 fn layout_toggle(ui: &mut Ui, tree: &mut bool) {
     ui.horizontal(|ui| {
-        ui.weak("View");
-        ui.selectable_value(tree, false, "List").on_hover_text("Flat list of files");
-        ui.selectable_value(tree, true, "Tree").on_hover_text("Files grouped by folder");
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.selectable_value(tree, false, format!("{}  List", icon::LIST_BULLETS)).on_hover_text("Flat list of files");
+        ui.selectable_value(tree, true, format!("{}  Tree", icon::TREE_VIEW)).on_hover_text("Files grouped by folder");
     });
     ui.add_space(2.0);
 }
@@ -347,7 +348,8 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     let clicked = ui
         .add_enabled(
             enabled,
-            egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(ui.available_width(), 28.0)),
+            theme::primary_button(ui, RichText::new(label).family(theme::semibold()))
+                .min_size(egui::vec2(ui.available_width(), 30.0)),
         )
         .on_hover_text("Ctrl+Enter")
         .clicked();

@@ -52,9 +52,7 @@ pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &Settings
             for (i, f) in data.files.iter().enumerate() {
                 let (a, r) = f.diff.added_removed();
                 let r = ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(f.diff.kind.letter()).monospace().color(theme::kind_color(f.diff.kind)).strong(),
-                    );
+                    theme::kind_badge(ui, f.diff.kind);
                     let resp = ui.add(egui::Button::selectable(*selected_file == i, f.diff.path.as_str()).truncate());
                     ui.weak(format!("+{a} -{r}"));
                     resp
@@ -92,14 +90,14 @@ pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &Settings
 
 fn header(ui: &mut Ui, state: &CompareState, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("⇄ {}", state.other)).strong());
+        ui.label(RichText::new(format!("{}  {}", egui_phosphor::regular::ARROWS_LEFT_RIGHT, state.other)).strong());
         ui.weak("compared with");
         ui.label(RichText::new(state.data.as_ref().map_or("HEAD", |d| d.base.as_str())).strong());
         if let Some(d) = &state.data {
             ui.weak(format!("· {} ahead, {} behind", d.ahead_count, d.behind_count));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("✖ Close").clicked() {
+            if ui.button(format!("{}  Close", egui_phosphor::regular::X)).clicked() {
                 actions.push(Action::CloseCompare);
             }
         });

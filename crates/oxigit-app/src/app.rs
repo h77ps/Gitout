@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
 use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui};
+use egui_phosphor::regular as icon;
 
 use crate::dialogs::{self, DialogOutcome};
 use crate::settings::Settings;
@@ -50,6 +51,7 @@ pub struct OxigitApp {
 impl OxigitApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Vec<PathBuf>) -> Self {
         let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
+        crate::theme::install(&cc.egui_ctx);
         let mut app = OxigitApp {
             git_version: oxigit_core::git_version().map_err(|e| e.to_string()),
             settings,
@@ -241,11 +243,11 @@ impl OxigitApp {
         ui.horizontal(|ui| {
             for (i, t) in self.tabs.iter().enumerate() {
                 let label = match t.current_branch() {
-                    Some(b) => format!("{}  ⑂ {b}", t.name),
+                    Some(b) => format!("{}   {} {b}", t.name, icon::GIT_BRANCH),
                     None => t.name.clone(),
                 };
                 let r = ui
-                    .add(egui::Button::selectable(i == self.active, label))
+                    .add(egui::Button::selectable(i == self.active, label).min_size(egui::vec2(0.0, 26.0)))
                     .on_hover_text(t.path.display().to_string());
                 if r.clicked() {
                     self.active = i;
@@ -253,12 +255,14 @@ impl OxigitApp {
                 if r.middle_clicked() {
                     close = Some(i);
                 }
-                if ui.small_button("✖").on_hover_text("Close").clicked() {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if ui.add(theme::tool_button(icon::X, "").small()).on_hover_text("Close").clicked() {
                     close = Some(i);
                 }
-                ui.separator();
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add_space(6.0);
             }
-            if ui.button("+").on_hover_text("Open repository").clicked() {
+            if ui.add(theme::tool_button(icon::PLUS, "")).on_hover_text("Open repository").clicked() {
                 let ctx = ui.ctx().clone();
                 self.pick_and_open(&ctx);
             }
@@ -272,7 +276,7 @@ impl OxigitApp {
         let ctx = ui.ctx().clone();
         ui.vertical_centered(|ui| {
             ui.add_space(60.0);
-            ui.heading(RichText::new("Oxigit").size(32.0).strong());
+            ui.heading(RichText::new("Oxigit").size(34.0).strong());
             ui.weak("A cross-platform Git client");
             ui.add_space(20.0);
             if let Err(e) = &self.git_version {
@@ -281,20 +285,20 @@ impl OxigitApp {
                 return;
             }
             ui.horizontal(|ui| {
-                ui.add_space((ui.available_width() - 330.0).max(0.0) / 2.0);
-                if ui.button("📂 Open repository…").clicked() {
+                ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
+                if ui.add(theme::primary_button(ui, format!("{}  Open repository…", icon::FOLDER_OPEN))).clicked() {
                     self.pick_and_open(&ctx);
                 }
-                if ui.button("⬇ Clone…").clicked() {
+                if ui.button(format!("{}  Clone…", icon::DOWNLOAD_SIMPLE)).clicked() {
                     self.global = Some(GlobalDialog::Clone { url: String::new(), dest: String::new() });
                 }
-                if ui.button("✚ Init…").clicked() {
+                if ui.button(format!("{}  Init…", icon::FILE_PLUS)).clicked() {
                     self.global = Some(GlobalDialog::Init { path: String::new() });
                 }
             });
             ui.add_space(24.0);
             if !self.settings.recent.is_empty() {
-                ui.strong("Recent repositories");
+                ui.label(theme::section_title("Recent repositories"));
                 for p in self.settings.recent.clone() {
                     if ui.link(p.display().to_string()).clicked() {
                         self.open_repo(&p, &ctx, true);
@@ -573,7 +577,7 @@ impl OxigitApp {
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    copy = ui.button("📋 Copy").clicked();
+                    copy = ui.button(format!("{}  Copy", icon::COPY)).clicked();
                     ui.weak("Every git command and its output is also in View → Command log.");
                 });
             },
@@ -595,6 +599,11 @@ fn repo_name_from_url(url: &str) -> String {
 }
 
 impl eframe::App for OxigitApp {
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        // Unframed panels show the clear colour: keep it the panel background in both themes.
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.apply_style(&ctx);
@@ -615,9 +624,11 @@ impl eframe::App for OxigitApp {
         }
         self.shortcuts(&ctx);
 
-        egui::Panel::top("menu_bar").show(ui, |ui| self.menu(ui));
+        egui::Panel::top("menu_bar")
+            .frame(theme::sidebar_frame(ui).inner_margin(egui::Margin::symmetric(8, 3)))
+            .show(ui, |ui| self.menu(ui));
         if !self.tabs.is_empty() {
-            egui::Panel::top("tab_strip").show(ui, |ui| self.tab_strip(ui));
+            egui::Panel::top("tab_strip").frame(theme::sidebar_frame(ui)).show(ui, |ui| self.tab_strip(ui));
         }
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.tabs.is_empty() {

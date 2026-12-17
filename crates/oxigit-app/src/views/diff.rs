@@ -64,7 +64,7 @@ pub fn show(
             Some(old) => format!("{old} → {}", diff.path),
             None => diff.path.clone(),
         };
-        ui.label(RichText::new(diff.kind.letter()).color(theme::kind_color(diff.kind)).strong());
+        theme::kind_badge(ui, diff.kind);
         ui.label(RichText::new(title).strong());
         let (a, r) = diff.added_removed();
         ui.label(RichText::new(format!("+{a}")).color(colors.added_fg));

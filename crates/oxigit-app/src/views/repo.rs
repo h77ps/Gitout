@@ -1,6 +1,7 @@
 //! Layout of one repository tab.
 
 use egui::{RichText, Ui};
+use egui_phosphor::regular as icon;
 use oxigit_core::Op;
 use oxigit_core::model::RepoState;
 
@@ -12,7 +13,7 @@ use crate::views::{changes, compare, history, sidebar};
 
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Action> {
     let mut actions = Vec::new();
-    egui::Panel::top("toolbar").show(ui, |ui| toolbar(ui, tab, settings, &mut actions));
+    egui::Panel::top("toolbar").frame(theme::toolbar_frame(ui)).show(ui, |ui| toolbar(ui, tab, settings, &mut actions));
     if let Some(snap) = &tab.snapshot
         && snap.state != RepoState::Clean
     {
@@ -23,9 +24,14 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Acti
     if settings.show_command_log {
         egui::Panel::bottom("command_log").resizable(true).default_size(160.0).show(ui, |ui| command_log(ui, tab));
     }
-    egui::Panel::left("sidebar").resizable(true).default_size(240.0).min_size(160.0).show(ui, |ui| {
-        sidebar::show(ui, tab, &mut actions);
-    });
+    egui::Panel::left("sidebar")
+        .frame(theme::sidebar_frame(ui))
+        .resizable(true)
+        .default_size(240.0)
+        .min_size(160.0)
+        .show(ui, |ui| {
+            sidebar::show(ui, tab, &mut actions);
+        });
     egui::CentralPanel::no_frame().show(ui, |ui| match tab.view {
         View::Changes => changes::show(ui, tab, settings, &mut actions),
         View::History => history::show(ui, tab, settings, &mut actions),
@@ -38,15 +44,20 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
     ui.horizontal(|ui| {
         let snap = tab.snapshot.as_ref();
         let has_remote = snap.is_some_and(|s| !s.remotes.is_empty());
-        if ui.button("⟳").on_hover_text("Refresh (F5)").clicked() {
+        if ui.add(theme::tool_button(icon::ARROW_CLOCKWISE, "")).on_hover_text("Refresh (F5)").clicked() {
             actions.push(Action::Refresh);
         }
         ui.separator();
-        if ui.add_enabled(has_remote, egui::Button::new("⬇ Fetch")).on_hover_text("Fetch all remotes").clicked() {
+        if ui
+            .add_enabled(has_remote, theme::tool_button(icon::CLOUD_ARROW_DOWN, "Fetch"))
+            .on_hover_text("Fetch all remotes")
+            .clicked()
+        {
             actions.push(Action::Run(Op::Fetch { remote: None, prune: settings.fetch_prune }));
         }
-        let pull =
-            ui.add_enabled(has_remote, egui::Button::new("⤓ Pull")).on_hover_text("Pull (right-click for options)");
+        let pull = ui
+            .add_enabled(has_remote, theme::tool_button(icon::ARROW_LINE_DOWN, "Pull"))
+            .on_hover_text("Pull (right-click for options)");
         if pull.clicked() {
             actions.push(Action::Run(Op::Pull { rebase: settings.pull_rebase }));
         }
@@ -61,7 +72,7 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
             }
         });
         let current = snap.and_then(|s| s.branches.iter().find(|b| b.is_head));
-        if ui.add_enabled(has_remote && current.is_some(), egui::Button::new("⬆ Push")).clicked()
+        if ui.add_enabled(has_remote && current.is_some(), theme::tool_button(icon::ARROW_LINE_UP, "Push")).clicked()
             && let (Some(b), Some(s)) = (current, snap)
         {
             let (remote, branch) = sidebar::upstream_parts(b, s);
@@ -73,7 +84,7 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
             }));
         }
         ui.separator();
-        if ui.button("⑂ Branch").on_hover_text("Create branch from HEAD").clicked() {
+        if ui.add(theme::tool_button(icon::GIT_BRANCH, "Branch")).on_hover_text("Create branch from HEAD").clicked() {
             actions.push(Action::Dialog(Dialog::CreateBranch {
                 start: None,
                 start_label: "HEAD".into(),
@@ -82,7 +93,7 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
             }));
         }
         let dirty = snap.is_some_and(|s| !s.status.is_clean());
-        if ui.add_enabled(dirty, egui::Button::new("📦 Stash")).clicked() {
+        if ui.add_enabled(dirty, theme::tool_button(icon::ARCHIVE, "Stash")).clicked() {
             actions.push(Action::Dialog(Dialog::Stash {
                 message: String::new(),
                 include_untracked: true,
@@ -90,10 +101,14 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
             }));
         }
         let has_stash = snap.is_some_and(|s| !s.stashes.is_empty());
-        if ui.add_enabled(has_stash, egui::Button::new("📤 Pop")).on_hover_text("Pop the latest stash").clicked() {
+        if ui
+            .add_enabled(has_stash, theme::tool_button(icon::BOX_ARROW_UP, "Pop"))
+            .on_hover_text("Pop the latest stash")
+            .clicked()
+        {
             actions.push(Action::Run(Op::StashPop { index: 0 }));
         }
-        if ui.button("🌲 Worktree").on_hover_text("Add a worktree").clicked() {
+        if ui.add(theme::tool_button(icon::TREE_STRUCTURE, "Worktree")).on_hover_text("Add a worktree").clicked() {
             let p = tab
                 .path
                 .parent()
@@ -115,13 +130,13 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
                 };
                 if let Some(b) = current {
                     if b.behind > 0 {
-                        ui.label(RichText::new(format!("↓{}", b.behind)).color(theme::WARNING));
+                        ui.label(RichText::new(format!("{} {}", icon::ARROW_DOWN, b.behind)).color(theme::WARNING));
                     }
                     if b.ahead > 0 {
-                        ui.label(RichText::new(format!("↑{}", b.ahead)).color(theme::SUCCESS));
+                        ui.label(RichText::new(format!("{} {}", icon::ARROW_UP, b.ahead)).color(theme::SUCCESS));
                     }
                 }
-                ui.label(RichText::new(format!("⑂ {head}")).strong());
+                ui.label(RichText::new(format!("{}  {head}", icon::GIT_BRANCH)).family(theme::semibold()));
             }
             if let Some(busy) = &tab.busy {
                 ui.spinner();
@@ -139,7 +154,7 @@ fn state_banner(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     let Some(snap) = &tab.snapshot else { return };
     let conflicts = snap.status.conflicted.len();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("⚠ {}", snap.state.describe())).strong());
+        ui.label(RichText::new(format!("{}  {}", icon::WARNING, snap.state.describe())).family(theme::semibold()));
         if conflicts > 0 {
             ui.label(format!("— {conflicts} conflicted file(s). Resolve them in Changes, then continue."));
         } else {
@@ -160,7 +175,7 @@ fn state_banner(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
             if snap.state.can_skip() && ui.button("Skip commit").clicked() {
                 actions.push(Action::Run(Op::Skip));
             }
-            if ui.add_enabled(conflicts == 0, egui::Button::new(RichText::new("Continue").strong())).clicked() {
+            if ui.add_enabled(conflicts == 0, theme::primary_button(ui, "Continue")).clicked() {
                 actions.push(Action::Run(Op::Continue));
             }
             if conflicts > 0 && ui.button("Show conflicts").clicked() {
@@ -172,7 +187,7 @@ fn state_banner(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
 
 fn command_log(ui: &mut Ui, tab: &RepoTab) {
     ui.horizontal(|ui| {
-        ui.strong("Command log");
+        ui.label(theme::section_title("Command log"));
         ui.weak(format!("({} commands)", tab.command_log.len()));
     });
     egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
@@ -180,7 +195,7 @@ fn command_log(ui: &mut Ui, tab: &RepoTab) {
             let color = if rec.success { theme::SUCCESS } else { theme::ERROR };
             let header = RichText::new(format!(
                 "{} {}  ({} ms)",
-                if rec.success { "✔" } else { "✖" },
+                if rec.success { icon::CHECK } else { icon::X },
                 rec.command_line(),
                 rec.duration.as_millis()
             ))

@@ -109,17 +109,17 @@ pub fn show(editor: &mut RebaseEditor, ctx: &egui::Context) -> EditorOutcome {
                 let item = &mut editor.items[idx];
                 let row = ui.horizontal(|ui| {
                     let handle = ui
-                        .add(egui::Label::new(RichText::new("⠿").weak()).sense(egui::Sense::drag()))
+                        .add(egui::Label::new(RichText::new(egui_phosphor::regular::DOTS_SIX_VERTICAL).weak()).sense(egui::Sense::drag()))
                         .on_hover_cursor(egui::CursorIcon::Grab)
                         .on_hover_text("Drag to reorder");
                     if handle.drag_started() {
                         handle.dnd_set_drag_payload(DraggedTodo(idx));
                     }
                     // "up" in the list = newer = later in git's order
-                    if ui.add_enabled(idx + 1 < n, egui::Button::new("⏶").small()).on_hover_text("Move up (later)").clicked() {
+                    if ui.add_enabled(idx + 1 < n, egui::Button::new(egui_phosphor::regular::CARET_UP).small()).on_hover_text("Move up (later)").clicked() {
                         mv = Some((idx, false));
                     }
-                    if ui.add_enabled(idx > 0, egui::Button::new("⏷").small()).on_hover_text("Move down (earlier)").clicked() {
+                    if ui.add_enabled(idx > 0, egui::Button::new(egui_phosphor::regular::CARET_DOWN).small()).on_hover_text("Move down (earlier)").clicked() {
                         mv = Some((idx, true));
                     }
                     egui::ComboBox::from_id_salt(("todo_action", idx)).width(80.0).selected_text(item.action.as_str()).show_ui(ui, |ui| {
@@ -134,7 +134,7 @@ pub fn show(editor: &mut RebaseEditor, ctx: &egui::Context) -> EditorOutcome {
                     }
                     ui.add(egui::Label::new(text).truncate());
                     if matches!(item.action, TodoAction::Reword | TodoAction::Squash | TodoAction::Fixup) {
-                        let label = if item.message.is_some() { "✏ message*" } else { "✏ message" };
+                        let label = if item.message.is_some() { concat!("\u{E3B4}", "  message*") } else { concat!("\u{E3B4}", "  message") };
                         if ui.small_button(label).clicked() {
                             if item.message.is_none() {
                                 item.message = Some(item.summary.clone());

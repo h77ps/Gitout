@@ -1,6 +1,7 @@
 //! Left sidebar: views, branches, remotes, tags, stashes, worktrees.
 
 use egui::{RichText, Ui};
+use egui_phosphor::regular as icon;
 use oxigit_core::Op;
 use oxigit_core::model::{BranchInfo, RepoSnapshot};
 
@@ -20,10 +21,10 @@ fn section(
     let id = ui.make_persistent_id(id);
     egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
         .show_header(ui, |ui| {
-            ui.label(RichText::new(title).strong());
+            ui.label(theme::section_title(title));
             if let Some((tip, action)) = add {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("+").on_hover_text(tip).clicked() {
+                    if ui.add(theme::tool_button(icon::PLUS, "").small()).on_hover_text(tip).clicked() {
                         clicked = Some(action);
                     }
                 });
@@ -48,7 +49,11 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         .map(|s| s.status.staged.len() + s.status.unstaged.len() + s.status.conflicted.len())
         .unwrap_or(0);
     ui.add_space(4.0);
-    let changes_label = if changes > 0 { format!("📝 Changes ({changes})") } else { "📝 Changes".into() };
+    let changes_label = if changes > 0 {
+        format!("{}  Changes ({changes})", icon::NOTE_PENCIL)
+    } else {
+        format!("{}  Changes", icon::NOTE_PENCIL)
+    };
     if ui
         .add(
             egui::Button::selectable(tab.view == View::Changes, changes_label)
@@ -60,7 +65,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     }
     if ui
         .add(
-            egui::Button::selectable(tab.view == View::History, "🕘 History")
+            egui::Button::selectable(tab.view == View::History, format!("{}  History", icon::CLOCK_COUNTER_CLOCKWISE))
                 .min_size(egui::vec2(ui.available_width(), 0.0)),
         )
         .clicked()
@@ -70,11 +75,14 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     if let Some(c) = &tab.compare {
         let r = ui.horizontal(|ui| {
             let r = ui.add(
-                egui::Button::selectable(tab.view == View::Compare, format!("⇄ {}", c.other))
-                    .truncate()
-                    .min_size(egui::vec2(ui.available_width() - 28.0, 0.0)),
+                egui::Button::selectable(
+                    tab.view == View::Compare,
+                    format!("{}  {}", icon::ARROWS_LEFT_RIGHT, c.other),
+                )
+                .truncate()
+                .min_size(egui::vec2(ui.available_width() - 28.0, 0.0)),
             );
-            let close = ui.small_button("✖").on_hover_text("Close comparison").clicked();
+            let close = ui.add(theme::tool_button(icon::X, "").small()).on_hover_text("Close comparison").clicked();
             (r.clicked(), close)
         });
         let (open, close) = r.inner;
@@ -85,7 +93,11 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         }
     }
     ui.separator();
-    ui.add(egui::TextEdit::singleline(&mut tab.sidebar_filter).hint_text("Filter…").desired_width(f32::INFINITY));
+    ui.add(
+        egui::TextEdit::singleline(&mut tab.sidebar_filter)
+            .hint_text(format!("{}  Filter…", icon::MAGNIFYING_GLASS))
+            .desired_width(f32::INFINITY),
+    );
     ui.add_space(4.0);
     let Some(snap) = &tab.snapshot else {
         ui.spinner();
@@ -110,22 +122,23 @@ fn select_commit(id: &str, actions: &mut Vec<Action>) {
 fn branches(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
     let add = ("New branch from HEAD", new_branch_dialog(None, "HEAD".into()));
     let current = snap.head.branch.clone().unwrap_or_else(|| "HEAD".into());
-    if let Some(a) = section(ui, "sb_branches", format!("Branches ({})", snap.branches.len()), Some(add), |ui| {
+    if let Some(a) = section(ui, "sb_branches", format!("Branches  {}", snap.branches.len()), Some(add), |ui| {
         if snap.head.detached {
-            ui.label(RichText::new("➤ HEAD (detached)").color(theme::WARNING));
+            ui.label(RichText::new(format!("{}  HEAD (detached)", icon::WARNING)).color(theme::WARNING));
         }
         for b in snap.branches.iter().filter(|b| name_matches(&b.name, filter)) {
-            let mut text = RichText::new(format!("{} {}", if b.is_head { "➤" } else { "  " }, b.name));
+            let mut text =
+                RichText::new(format!("{}  {}", if b.is_head { icon::CHECK } else { icon::GIT_BRANCH }, b.name));
             if b.is_head {
-                text = text.strong();
+                text = text.family(theme::semibold()).strong();
             }
             let r = ui.horizontal(|ui| {
                 let r = ui.add(egui::Button::selectable(false, text).truncate());
                 if b.ahead > 0 {
-                    ui.label(RichText::new(format!("↑{}", b.ahead)).small().color(theme::SUCCESS));
+                    ui.label(RichText::new(format!("{}{}", icon::ARROW_UP, b.ahead)).small().color(theme::SUCCESS));
                 }
                 if b.behind > 0 {
-                    ui.label(RichText::new(format!("↓{}", b.behind)).small().color(theme::WARNING));
+                    ui.label(RichText::new(format!("{}{}", icon::ARROW_DOWN, b.behind)).small().color(theme::WARNING));
                 }
                 r
             });
@@ -232,13 +245,15 @@ fn remotes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Act
     let add = ("Add remote", Action::Dialog(Dialog::AddRemote { name: String::new(), url: String::new() }));
     let names: Vec<String> = snap.remotes.iter().map(|r| r.name.clone()).collect();
     let current = snap.head.branch.clone().unwrap_or_else(|| "HEAD".into());
-    if let Some(a) = section(ui, "sb_remotes", format!("Remotes ({})", snap.remotes.len()), Some(add), |ui| {
+    if let Some(a) = section(ui, "sb_remotes", format!("Remotes  {}", snap.remotes.len()), Some(add), |ui| {
         for remote in &snap.remotes {
             let id = ui.make_persistent_id(("remote", &remote.name));
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
                 .show_header(ui, |ui| {
-                    let r = ui
-                        .add(egui::Label::new(RichText::new(format!("☁ {}", remote.name))).sense(egui::Sense::click()));
+                    let r = ui.add(
+                        egui::Label::new(RichText::new(format!("{}  {}", icon::CLOUD, remote.name)))
+                            .sense(egui::Sense::click()),
+                    );
                     let r = r.on_hover_text(&remote.url);
                     r.context_menu(|ui| {
                         if ui.button("Fetch").clicked() {
@@ -341,9 +356,9 @@ fn tags(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action
             message: String::new(),
         }),
     );
-    if let Some(a) = section(ui, "sb_tags", format!("Tags ({})", snap.tags.len()), Some(add), |ui| {
+    if let Some(a) = section(ui, "sb_tags", format!("Tags  {}", snap.tags.len()), Some(add), |ui| {
         for t in snap.tags.iter().rev().filter(|t| name_matches(&t.name, filter)) {
-            let r = ui.add(egui::Button::selectable(false, format!("🏷 {}", t.name)).truncate());
+            let r = ui.add(egui::Button::selectable(false, format!("{}  {}", icon::TAG, t.name)).truncate());
             let r = match &t.message {
                 Some(m) => r.on_hover_text(m),
                 None => r,
@@ -395,10 +410,10 @@ fn stashes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Act
         "Stash changes",
         Action::Dialog(Dialog::Stash { message: String::new(), include_untracked: true, keep_index: false }),
     );
-    if let Some(a) = section(ui, "sb_stashes", format!("Stashes ({})", snap.stashes.len()), Some(add), |ui| {
+    if let Some(a) = section(ui, "sb_stashes", format!("Stashes  {}", snap.stashes.len()), Some(add), |ui| {
         for s in snap.stashes.iter().filter(|s| name_matches(&s.message, filter)) {
             let r = ui
-                .add(egui::Button::selectable(false, format!("📦 {}", s.message)).truncate())
+                .add(egui::Button::selectable(false, format!("{}  {}", icon::ARCHIVE, s.message)).truncate())
                 .on_hover_text(format!("stash@{{{}}}", s.index));
             if r.clicked() {
                 actions.push(Action::SelectCommit(s.id.clone()));
@@ -450,7 +465,7 @@ fn worktrees(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<A
             start: String::new(),
         }),
     );
-    if let Some(a) = section(ui, "sb_worktrees", format!("Worktrees ({})", snap.worktrees.len()), Some(add), |ui| {
+    if let Some(a) = section(ui, "sb_worktrees", format!("Worktrees  {}", snap.worktrees.len()), Some(add), |ui| {
         for w in snap.worktrees.iter() {
             let path = w.path.display().to_string();
             let label = match (&w.branch, w.detached) {
@@ -461,9 +476,10 @@ fn worktrees(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<A
             if !name_matches(&label, filter) && !name_matches(&path, filter) {
                 continue;
             }
-            let mut text = RichText::new(format!("{} {label}", if w.is_current { "➤" } else { "🌲" }));
+            let mut text =
+                RichText::new(format!("{}  {label}", if w.is_current { icon::CHECK } else { icon::TREE_STRUCTURE }));
             if w.is_current {
-                text = text.strong();
+                text = text.family(theme::semibold()).strong();
             }
             if w.prunable.is_some() {
                 text = text.color(theme::ERROR);
@@ -471,7 +487,7 @@ fn worktrees(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<A
             let r = ui.horizontal(|ui| {
                 let r = ui.add(egui::Button::selectable(false, text).truncate());
                 if w.locked.is_some() {
-                    ui.label("🔒");
+                    ui.label(icon::LOCK).on_hover_text("Locked");
                 }
                 if w.is_main {
                     ui.weak("main");

@@ -54,16 +54,18 @@ pub fn paint_graph_row(painter: &Painter, rect: Rect, row: &GraphRow, is_head: b
 
 pub fn ref_badge(ui: &mut Ui, label: &RefLabel) {
     let (bg, prefix) = match label.kind {
-        RefKind::LocalBranch => (Color32::from_rgb(0x2B, 0x6C, 0xB0), ""),
-        RefKind::RemoteBranch => (Color32::from_rgb(0x55, 0x5F, 0x6E), ""),
-        RefKind::Tag => (Color32::from_rgb(0x8A, 0x6A, 0x10), "🏷 "),
-        RefKind::Head => (Color32::from_rgb(0xA0, 0x40, 0x40), ""),
+        RefKind::LocalBranch => (Color32::from_rgb(0x2F, 0x6F, 0xD6), egui_phosphor::regular::GIT_BRANCH),
+        RefKind::RemoteBranch => (Color32::from_rgb(0x5A, 0x63, 0x70), egui_phosphor::regular::CLOUD),
+        RefKind::Tag => (Color32::from_rgb(0xA1, 0x7A, 0x12), egui_phosphor::regular::TAG),
+        RefKind::Head => (Color32::from_rgb(0xB0, 0x45, 0x45), egui_phosphor::regular::CROSSHAIR),
     };
-    let mut text = RichText::new(format!("{prefix}{}", label.name)).color(Color32::WHITE).background_color(bg).small();
+    let mut text = RichText::new(format!("{prefix} {}", label.name)).color(Color32::WHITE).size(11.0);
     if label.is_head {
-        text = text.strong();
+        text = text.family(crate::theme::semibold());
     }
-    ui.label(text);
+    egui::Frame::new().fill(bg).corner_radius(8).inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
+        ui.label(text);
+    });
 }
 
 fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut Vec<Action>) {
@@ -169,10 +171,15 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut tab.history_filter)
-                .hint_text("🔍 Search message, author or SHA")
+                .hint_text(format!("{}  Search message, author or SHA", egui_phosphor::regular::MAGNIFYING_GLASS))
                 .desired_width(320.0),
         );
-        if !tab.history_filter.is_empty() && ui.small_button("✖").clicked() {
+        if !tab.history_filter.is_empty()
+            && ui
+                .add(crate::theme::tool_button(egui_phosphor::regular::X, "").small())
+                .on_hover_text("Clear search")
+                .clicked()
+        {
             tab.history_filter.clear();
         }
         if let Some(log) = &tab.log
@@ -404,7 +411,11 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
             ui.add(egui::Label::new(RichText::new(&info.summary).strong().size(15.0)).wrap());
             ui.horizontal(|ui| {
                 ui.monospace(&info.short_id);
-                if ui.small_button("📋").on_hover_text("Copy SHA").clicked() {
+                if ui
+                    .add(crate::theme::tool_button(egui_phosphor::regular::COPY, "").small())
+                    .on_hover_text("Copy SHA")
+                    .clicked()
+                {
                     actions.push(Action::Copy(info.id.clone()));
                 }
             });
@@ -434,9 +445,7 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
             for (i, f) in files.iter().enumerate() {
                 let (a, r) = f.diff.added_removed();
                 let r = ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(f.diff.kind.letter()).monospace().color(theme::kind_color(f.diff.kind)).strong(),
-                    );
+                    theme::kind_badge(ui, f.diff.kind);
                     let resp = ui.add(egui::Button::selectable(*selected_file == i, f.diff.path.as_str()).truncate());
                     ui.weak(format!("+{a} -{r}"));
                     resp
