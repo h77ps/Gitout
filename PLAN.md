@@ -127,7 +127,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Worktrees: list (branch/lock/prunable), add (new branch, existing, detached), remove (force), lock/unlock, prune, open in a new tab
 - [x] File watcher with live refresh
 - [x] Syntax highlighting in diffs (syntect, can be turned off)
-- [x] Command log panel showing every git invocation, its output and streamed progress
+- [x] Git commands panel (toolbar "Commands" toggle, Ctrl+`, or View menu; saved in settings): every git CLI call with status, duration, time and expandable output. Command lines are shell-quoted so they paste into a terminal; right-click to copy a command or its output, plus Copy all and Clear. Notes that most reads use libgit2 and are not listed.
 
 ### Phase 5: Polish and packaging
 - [x] Keyboard shortcuts: open (Cmd/Ctrl+O), close tab (W), refresh (F5, R), Changes/History views (1/2), next tab (Ctrl+Tab), commit (Cmd/Ctrl+Enter)

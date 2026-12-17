@@ -145,6 +145,9 @@ impl OxigitApp {
         let to_changes = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num1)));
         let to_history = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num2)));
         let next_tab = ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Backtick))) {
+            self.settings.show_command_log = !self.settings.show_command_log;
+        }
         if next_tab && !self.tabs.is_empty() {
             self.active = (self.active + 1) % self.tabs.len();
         }
@@ -209,7 +212,7 @@ impl OxigitApp {
                     }
                     ui.separator();
                 }
-                ui.checkbox(&mut self.settings.show_command_log, "Command log");
+                ui.checkbox(&mut self.settings.show_command_log, "Git commands  (Ctrl+`)");
                 if ui.add_enabled(self.last_error.is_some(), egui::Button::new("Last error details…")).clicked() {
                     self.error_window = self.last_error.clone();
                     ui.close();

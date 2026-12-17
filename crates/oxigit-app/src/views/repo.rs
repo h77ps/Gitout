@@ -9,6 +9,7 @@ use crate::dialogs::{Dialog, WorktreeMode};
 use crate::settings::Settings;
 use crate::tab::{Action, RepoTab, View};
 use crate::theme;
+use crate::util;
 use crate::views::{changes, compare, history, sidebar};
 
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Action> {
@@ -22,7 +23,11 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Acti
             .show(ui, |ui| state_banner(ui, tab, &mut actions));
     }
     if settings.show_command_log {
-        egui::Panel::bottom("command_log").resizable(true).default_size(160.0).show(ui, |ui| command_log(ui, tab));
+        egui::Panel::bottom("command_log")
+            .frame(theme::sidebar_frame(ui))
+            .resizable(true)
+            .default_size(180.0)
+            .show(ui, |ui| command_log(ui, tab, &mut settings.show_command_log));
     }
     egui::Panel::left("sidebar")
         .frame(theme::sidebar_frame(ui))
@@ -40,7 +45,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Acti
     actions
 }
 
-fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Action>) {
+fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         let snap = tab.snapshot.as_ref();
         let has_remote = snap.is_some_and(|s| !s.remotes.is_empty());
@@ -121,6 +126,13 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &Settings, actions: &mut Vec<Ac
                 start: String::new(),
             }));
         }
+        ui.separator();
+        let commands = theme::tool_button(icon::TERMINAL_WINDOW, "Commands")
+            .selected(settings.show_command_log)
+            .frame_when_inactive(settings.show_command_log);
+        if ui.add(commands).on_hover_text("Show the git commands Oxigit runs (Ctrl+`)").clicked() {
+            settings.show_command_log = !settings.show_command_log;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(s) = snap {
                 let head = match (&s.head.branch, s.head.detached) {
@@ -185,30 +197,82 @@ fn state_banner(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
     });
 }
 
-fn command_log(ui: &mut Ui, tab: &RepoTab) {
+fn command_log(ui: &mut Ui, tab: &mut RepoTab, show: &mut bool) {
     ui.horizontal(|ui| {
-        ui.label(theme::section_title("Command log"));
-        ui.weak(format!("({} commands)", tab.command_log.len()));
-    });
-    egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-        for (i, rec) in tab.command_log.iter().enumerate() {
-            let color = if rec.success { theme::SUCCESS } else { theme::ERROR };
-            let header = RichText::new(format!(
-                "{} {}  ({} ms)",
-                if rec.success { icon::CHECK } else { icon::X },
-                rec.command_line(),
-                rec.duration.as_millis()
-            ))
-            .monospace()
-            .color(color);
-            let out = format!("{}{}", rec.stdout, rec.stderr);
-            if out.trim().is_empty() {
-                ui.label(header);
-            } else {
-                egui::CollapsingHeader::new(header).id_salt(("cmd", i)).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(util_trim(&out)).monospace().small()).wrap());
-                });
+        ui.label(theme::section_title("Git commands"));
+        ui.weak(format!("{}", tab.command_log.len()));
+        ui.weak("·  most reads use libgit2 and are not listed").on_hover_text(
+            "Oxigit reads status, history, branches and diffs with libgit2 in-process. \
+             Every change (stage, commit, checkout, fetch, …) runs the git command shown here.",
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add(theme::tool_button(icon::X, "").small()).on_hover_text("Hide (Ctrl+`)").clicked() {
+                *show = false;
             }
+            let empty = tab.command_log.is_empty();
+            if ui.add_enabled(!empty, theme::tool_button(icon::TRASH, "Clear").small()).clicked() {
+                tab.command_log.clear();
+            }
+            if ui.add_enabled(!empty, theme::tool_button(icon::COPY, "Copy all").small()).clicked() {
+                let all: Vec<String> = tab.command_log.iter().map(|r| r.command_line()).collect();
+                ui.ctx().copy_text(all.join("\n"));
+            }
+        });
+    });
+    let now = util::now_secs();
+    egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+        if tab.command_log.is_empty() {
+            ui.weak("No git commands run yet. Stage, commit, fetch or check out something to see them here.");
+        }
+        for (i, rec) in tab.command_log.iter().enumerate() {
+            let (glyph, color) = if rec.success { (icon::CHECK, theme::SUCCESS) } else { (icon::X, theme::ERROR) };
+            let line = rec.command_line();
+            let when = rec
+                .finished
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| util::relative_time(now, d.as_secs() as i64))
+                .unwrap_or_default();
+            let out = format!("{}{}", rec.stdout, rec.stderr);
+            let row = |ui: &mut Ui| {
+                ui.label(RichText::new(glyph).color(color));
+                let r =
+                    ui.add(egui::Label::new(RichText::new(&line).monospace()).truncate().sense(egui::Sense::click()));
+                ui.weak(format!("{} ms · {when}", rec.duration.as_millis()));
+                r
+            };
+            let r = if out.trim().is_empty() {
+                ui.horizontal(row).inner
+            } else {
+                let id = ui.make_persistent_id(("cmd", i));
+                egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+                    .show_header(ui, row)
+                    .body(|ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(util_trim(&out)).monospace().small())
+                                .wrap()
+                                .selectable(true),
+                        );
+                    })
+                    .1
+                    .inner
+            };
+            let r = r.on_hover_text(format!("{line}\n\nRight-click to copy"));
+            r.context_menu(|ui| {
+                if ui.button("Copy command").clicked() {
+                    ui.ctx().copy_text(line.clone());
+                    ui.close();
+                }
+                if ui.add_enabled(!out.trim().is_empty(), egui::Button::new("Copy output")).clicked() {
+                    ui.ctx().copy_text(out.clone());
+                    ui.close();
+                }
+            });
+        }
+        if let Some(busy) = &tab.busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak(format!("{busy}…"));
+            });
         }
     });
 }

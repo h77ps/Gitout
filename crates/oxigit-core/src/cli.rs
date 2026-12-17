@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::error::{Error, Result};
 
@@ -16,12 +16,26 @@ pub struct CommandRecord {
     pub stdout: String,
     pub stderr: String,
     pub duration: Duration,
+    /// When the command finished.
+    pub finished: SystemTime,
 }
 
 impl CommandRecord {
+    /// The command as it could be pasted into a POSIX shell.
     pub fn command_line(&self) -> String {
-        format!("git {}", self.args.join(" "))
+        let mut line = String::from("git");
+        for a in &self.args {
+            line.push(' ');
+            line.push_str(&shell_word(a));
+        }
+        line
     }
+}
+
+/// Quotes `arg` for a POSIX shell, leaving plain words alone.
+pub fn shell_word(arg: &str) -> String {
+    let plain = !arg.is_empty() && arg.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,^~".contains(c));
+    if plain { arg.to_string() } else { format!("'{}'", arg.replace('\'', r"'\''")) }
 }
 
 pub type Logger = Arc<dyn Fn(&CommandRecord) + Send + Sync>;
@@ -148,6 +162,7 @@ impl GitCli {
                 stdout: out.stdout.clone(),
                 stderr: out.stderr.clone(),
                 duration: start.elapsed(),
+                finished: SystemTime::now(),
             });
         }
     }
@@ -263,6 +278,25 @@ mod tests {
         assert_eq!(shell_quote_path(Path::new("/a b/c")), "'/a b/c'");
         assert_eq!(shell_quote_path(Path::new("/it's")), r"'/it'\''s'");
         assert_eq!(shell_quote_path(Path::new(r"C:\x\y")), "'C:/x/y'");
+    }
+
+    #[test]
+    fn command_lines_are_shell_quoted() {
+        let rec = |args: &[&str]| CommandRecord {
+            args: args.iter().map(|s| s.to_string()).collect(),
+            success: true,
+            stdout: String::new(),
+            stderr: String::new(),
+            duration: Duration::ZERO,
+            finished: SystemTime::UNIX_EPOCH,
+        };
+        assert_eq!(rec(&["status", "--porcelain=v2", "-z"]).command_line(), "git status --porcelain=v2 -z");
+        assert_eq!(
+            rec(&["stash", "push", "-m", "wip: it's done"]).command_line(),
+            r"git stash push -m 'wip: it'\''s done'"
+        );
+        assert_eq!(rec(&["checkout", "stash@{0}", ""]).command_line(), "git checkout 'stash@{0}' ''");
+        assert_eq!(rec(&["add", "--", "a b.txt", "$HOME"]).command_line(), "git add -- 'a b.txt' '$HOME'");
     }
 
     #[test]
