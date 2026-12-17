@@ -61,17 +61,19 @@ pub enum ToastKind {
 pub struct Toast {
     pub kind: ToastKind,
     pub text: String,
+    /// Full text for the error details window, when `text` is a summary.
+    pub details: Option<String>,
 }
 
 impl Toast {
     pub fn error(t: impl Into<String>) -> Self {
-        Toast { kind: ToastKind::Error, text: t.into() }
+        Toast { kind: ToastKind::Error, text: t.into(), details: None }
     }
     pub fn info(t: impl Into<String>) -> Self {
-        Toast { kind: ToastKind::Info, text: t.into() }
+        Toast { kind: ToastKind::Info, text: t.into(), details: None }
     }
     pub fn success(t: impl Into<String>) -> Self {
-        Toast { kind: ToastKind::Success, text: t.into() }
+        Toast { kind: ToastKind::Success, text: t.into(), details: None }
     }
 }
 
@@ -280,7 +282,7 @@ impl RepoTab {
                             self.toasts.push(Toast::success(format!("{} — done", op.label())));
                         }
                     }
-                    Err(e) => self.toasts.push(Toast::error(format!("{} failed:\n{}", op.label(), clean_error(&e)))),
+                    Err(e) => self.toasts.push(op_failed_toast(&op.label(), &e)),
                 }
             }
             Response::Command(rec) => {
@@ -401,6 +403,16 @@ impl RepoTab {
 }
 
 /// Removes git's noisy prefixes from error text for display.
+/// Error toast for a failed operation: a cleaned-up summary, with git's
+/// complete output kept for the details window.
+pub fn op_failed_toast(label: &str, err: &str) -> Toast {
+    Toast {
+        kind: ToastKind::Error,
+        text: format!("{label} failed:\n{}", clean_error(err)),
+        details: Some(format!("{label} failed:\n\n{}", err.trim_end())),
+    }
+}
+
 pub fn clean_error(e: &str) -> String {
     let lines: Vec<&str> = e.lines().map(str::trim_end).filter(|l| !l.is_empty() && !l.starts_with("hint:")).collect();
     let mut s = lines.join("\n");
@@ -462,6 +474,18 @@ mod tests {
     fn clean_error_strips_hints_and_blank_lines() {
         let e = "git merge failed: CONFLICT\n\nhint: do this\nhint: or that\nAutomatic merge failed";
         assert_eq!(clean_error(e), "git merge failed: CONFLICT\nAutomatic merge failed");
+    }
+
+    #[test]
+    fn failed_op_toast_keeps_full_output_as_details() {
+        let long = format!("fatal: boom\nhint: try this\n{}", "x".repeat(1000));
+        let t = op_failed_toast("Merge feature", &long);
+        assert_eq!(t.kind, ToastKind::Error);
+        assert!(t.text.starts_with("Merge feature failed:\nfatal: boom"));
+        assert!(t.text.chars().count() < 700, "toast text stays short");
+        let d = t.details.expect("details");
+        assert!(d.contains("hint: try this"), "details keep hints");
+        assert!(d.ends_with(&"x".repeat(1000)), "details are not truncated");
     }
 
     #[test]

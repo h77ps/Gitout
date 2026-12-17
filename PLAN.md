@@ -20,7 +20,6 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    scratch dir so your real settings and recent repos stay untouched.)
 2. **Close the feature gaps below**, roughly in this order:
    - External diff/merge tool settings (merge tool currently relies on git's `merge.tool` config)
-   - Error details dialog (errors only show as toasts, kept for 12s)
 3. **Packaging (later):** release builds per OS (cargo-dist or CI artifacts).
 
 ## Context
@@ -129,7 +128,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Keyboard shortcuts: open (Cmd/Ctrl+O), close tab (W), refresh (F5, R), Changes/History views (1/2), next tab (Ctrl+Tab), commit (Cmd/Ctrl+Enter)
 - [x] Dark/light theme, zoom
 - [~] Settings: theme, zoom, diff context, log page size, highlighting, pull mode, fetch prune. **No external diff/merge tool settings.**
-- [~] Error reporting: toasts, with errors kept for 12s and the full output in the command log. **No error details dialog.**
+- [x] Error reporting: toasts with a cleaned-up summary. Failed ops and clone also have a "Details…" button that opens a window with git's full output, selectable and copyable. View → "Last error details…" reopens it after the toast is gone. Not yet clicked through in the running app.
 - [x] Large-repo safeguards: paged log, diffs capped at 50,000 lines with a warning
 - [ ] Release builds per OS (cargo-dist or CI artifacts)
 
@@ -139,7 +138,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
   trip, tags, worktree add/remove/prune, compare (ahead/behind, three-dot diff, unrelated histories), push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
-- [x] **App unit tests** (45): dialogs, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
+- [x] **App unit tests** (46): dialogs, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
 - [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.

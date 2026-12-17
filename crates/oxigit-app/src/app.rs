@@ -41,6 +41,10 @@ pub struct OxigitApp {
     show_settings: bool,
     show_about: bool,
     applied: Option<(bool, f32)>,
+    /// Full text of the most recent error that has details.
+    last_error: Option<String>,
+    /// Error text shown in the details window.
+    error_window: Option<String>,
 }
 
 impl OxigitApp {
@@ -57,6 +61,8 @@ impl OxigitApp {
             show_settings: false,
             show_about: false,
             applied: None,
+            last_error: None,
+            error_window: None,
         };
         if app.git_version.is_ok() {
             let mut paths = app.settings.open_tabs.clone();
@@ -95,6 +101,9 @@ impl OxigitApp {
     }
 
     fn toast(&mut self, t: Toast) {
+        if let Some(d) = &t.details {
+            self.last_error = Some(d.clone());
+        }
         self.toasts.push((t, Instant::now()));
     }
 
@@ -199,6 +208,10 @@ impl OxigitApp {
                     ui.separator();
                 }
                 ui.checkbox(&mut self.settings.show_command_log, "Command log");
+                if ui.add_enabled(self.last_error.is_some(), egui::Button::new("Last error details…")).clicked() {
+                    self.error_window = self.last_error.clone();
+                    ui.close();
+                }
                 if ui.checkbox(&mut self.settings.dark, "Dark theme").changed() {
                     self.broadcast_options();
                 }
@@ -412,7 +425,7 @@ impl OxigitApp {
                     self.toast(Toast::success(format!("Cloned into {}", p.display())));
                     self.open_repo(&p, ctx, true);
                 }
-                Err(e) => self.toast(Toast::error(format!("Clone failed:\n{}", clean_error(&e)))),
+                Err(e) => self.toast(crate::tab::op_failed_toast("Clone", &e)),
             }
         }
     }
@@ -484,6 +497,7 @@ impl OxigitApp {
         }
         ctx.request_repaint_after(Duration::from_millis(500));
         let mut dismiss = None;
+        let mut open_details = None;
         egui::Area::new(egui::Id::unique("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
             .order(egui::Order::Foreground)
@@ -495,22 +509,60 @@ impl OxigitApp {
                         ToastKind::Success => theme::SUCCESS,
                         ToastKind::Info => ui.visuals().text_color(),
                     };
-                    let r = egui::Frame::popup(ui.style())
-                        .stroke((1.0, color))
-                        .show(ui, |ui| {
-                            ui.add(egui::Label::new(RichText::new(&t.text).color(color)).wrap());
-                        })
-                        .response
-                        .interact(egui::Sense::click())
-                        .on_hover_text("Click to dismiss");
-                    if r.clicked() {
-                        dismiss = Some(i);
+                    let frame = egui::Frame::popup(ui.style()).stroke((1.0, color)).show(ui, |ui| {
+                        ui.add(egui::Label::new(RichText::new(&t.text).color(color)).wrap());
+                        // With buttons inside, the frame itself must not take clicks.
+                        if let Some(d) = &t.details {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Details…").clicked() {
+                                    open_details = Some(d.clone());
+                                    dismiss = Some(i);
+                                }
+                                if ui.small_button("Dismiss").clicked() {
+                                    dismiss = Some(i);
+                                }
+                            });
+                        }
+                    });
+                    if t.details.is_none() {
+                        let r = frame.response.interact(egui::Sense::click()).on_hover_text("Click to dismiss");
+                        if r.clicked() {
+                            dismiss = Some(i);
+                        }
                     }
                     ui.add_space(4.0);
                 }
             });
         if let Some(i) = dismiss {
             self.toasts.remove(i);
+        }
+        if open_details.is_some() {
+            self.error_window = open_details;
+        }
+    }
+
+    fn error_window_ui(&mut self, ctx: &egui::Context) {
+        let Some(text) = &self.error_window else { return };
+        let mut open = true;
+        let mut copy = false;
+        egui::Window::new("Error details").open(&mut open).collapsible(false).default_size([640.0, 360.0]).show(
+            ctx,
+            |ui| {
+                egui::ScrollArea::both().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true).extend());
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    copy = ui.button("📋 Copy").clicked();
+                    ui.weak("Every git command and its output is also in View → Command log.");
+                });
+            },
+        );
+        if copy {
+            ctx.copy_text(text.clone());
+        }
+        if !open {
+            self.error_window = None;
         }
     }
 }
@@ -582,6 +634,7 @@ impl eframe::App for OxigitApp {
         self.settings_window(&ctx);
         self.about_window(&ctx);
         self.toasts_ui(&ctx);
+        self.error_window_ui(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
