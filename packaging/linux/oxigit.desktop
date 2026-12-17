@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Oxigit
+GenericName=Git Client
+Comment=Browse and manage Git repositories
+Exec=oxigit %F
+Icon=oxigit
+Terminal=false
+Categories=Development;RevisionControl;
+StartupWMClass=oxigit

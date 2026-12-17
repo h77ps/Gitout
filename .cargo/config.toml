@@ -1,0 +1,5 @@
+# Windows builds from Linux with MinGW (Fedora: mingw64-gcc mingw64-winpthreads-static).
+# crt-static links the MinGW runtime in, so oxigit.exe needs no extra DLLs.
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+rustflags = ["-C", "target-feature=+crt-static"]

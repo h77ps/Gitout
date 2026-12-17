@@ -21,7 +21,10 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
 2. **Click through the features added since the last pass**, all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus.
-3. **Packaging (later):** release builds per OS (cargo-dist or CI artifacts).
+3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
+4. **Release process** (v0.1.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
+   `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
+   a Mac. Copy the macOS zip into `dist/` and rerun `scripts/release.sh` to refresh the checksums. Tag `vX.Y.Z`.
 
 ## Context
 The goal is a native desktop Git client for Windows, Linux and macOS. It should cover a developer's everyday
@@ -131,7 +134,16 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Settings: theme, zoom, diff context, log page size, highlighting, pull mode, fetch prune, external diff/merge tool (empty = git's `diff.tool`/`merge.tool`; with none configured you get a clear error instead of git falling back to a terminal tool). "Open in diff tool" is in the context menus for unstaged and staged files, commit files and compare files. The diff tool runs detached and failures are reported.
 - [x] Error reporting: toasts with a cleaned-up summary. Failed ops and clone also have a "Details…" button that opens a window with git's full output, selectable and copyable. View → "Last error details…" reopens it after the toast is gone. Not yet clicked through in the running app.
 - [x] Large-repo safeguards: paged log, diffs capped at 50,000 lines with a warning
-- [ ] Release builds per OS (cargo-dist or CI artifacts)
+- [~] Release builds per OS, built locally with no CI (`scripts/`, `packaging/`):
+  - [x] Linux x86_64 tar.gz: binary, `.desktop`, icon, `install.sh` into `~/.local`. Built on Fedora 45, so it **needs
+    glibc 2.44+** (chosen deliberately; for wider reach, build in an older container). Tested: unpack, install,
+    launch.
+  - [x] Windows x86_64 zip, cross-built with MinGW (`.cargo/config.toml`, crt-static): GUI subsystem, icon and
+    version info embedded, no non-system DLLs. **Never run on Windows** (no Wine here).
+  - [ ] macOS universal `.app` zip through `scripts/release-macos.sh` (lipo, icns, ad-hoc signed, not notarized). Must be
+    built on a Mac; not yet run.
+  - Window icon: set through eframe, and on Wayland through the `.desktop` app ID. It shows no icon under X11/XWayland
+    (`_NET_WM_ICON` is empty); low priority.
 
 ## Verification
 - [x] **Core integration tests** (`crates/oxigit-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs

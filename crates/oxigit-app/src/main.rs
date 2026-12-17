@@ -30,7 +30,11 @@ fn main() -> eframe::Result {
             .with_title("Oxigit")
             .with_app_id("oxigit")
             .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([800.0, 500.0]),
+            .with_min_inner_size([800.0, 500.0])
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                    .expect("bundled icon is a valid PNG"),
+            ),
         ..Default::default()
     };
     eframe::run_native("Oxigit", options, Box::new(move |cc| Ok(Box::new(app::OxigitApp::new(cc, open)))))
