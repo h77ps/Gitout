@@ -18,7 +18,8 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    automation (xdotool/Xvfb). This needs either a person clicking through or xdotool installed. (Automated
    runs: unset `WAYLAND_DISPLAY` so the app runs on XWayland, and set `XDG_DATA_HOME`/`XDG_CONFIG_HOME` to a
    scratch dir so your real settings and recent repos stay untouched.)
-2. **Click through the features added since the last pass**, all unit-tested but never used in the
+2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
+   per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs.
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
