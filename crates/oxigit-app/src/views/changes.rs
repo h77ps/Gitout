@@ -2,7 +2,7 @@
 
 use egui::{RichText, Ui};
 use oxigit_core::Op;
-use oxigit_core::model::{ChangeKind, ConflictSide, RepoState, StatusEntry};
+use oxigit_core::model::{ChangeKind, ConflictSide, DiffTarget, RepoState, StatusEntry};
 
 use crate::dialogs::Dialog;
 use crate::settings::Settings;
@@ -92,7 +92,7 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 }
                 r.context_menu(|ui| {
                     if ui.button("Open merge tool").clicked() {
-                        actions.push(Action::Run(Op::MergeTool { path: c.path.clone() }));
+                        actions.push(Action::MergeTool(c.path.clone()));
                         ui.close();
                     }
                     if ui.button("Copy path").clicked() {
@@ -167,6 +167,10 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 ui.close();
             }
             ui.separator();
+            if e.kind != ChangeKind::Untracked && ui.button("Open in diff tool").clicked() {
+                actions.push(Action::DiffTool { target: DiffTarget::Unstaged, path: e.path.clone() });
+                ui.close();
+            }
             if ui.button("Copy path").clicked() {
                 actions.push(Action::Copy(e.path.clone()));
                 ui.close();
@@ -196,6 +200,11 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         r.context_menu(|ui| {
             if ui.button("Unstage").clicked() {
                 actions.push(Action::Run(Op::Unstage { paths: paths.clone() }));
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Open in diff tool").clicked() {
+                actions.push(Action::DiffTool { target: DiffTarget::Staged, path: e.path.clone() });
                 ui.close();
             }
             if ui.button("Copy path").clicked() {

@@ -18,8 +18,9 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    automation (xdotool/Xvfb). This needs either a person clicking through or xdotool installed. (Automated
    runs: unset `WAYLAND_DISPLAY` so the app runs on XWayland, and set `XDG_DATA_HOME`/`XDG_CONFIG_HOME` to a
    scratch dir so your real settings and recent repos stay untouched.)
-2. **Close the feature gaps below**, roughly in this order:
-   - External diff/merge tool settings (merge tool currently relies on git's `merge.tool` config)
+2. **Click through the features added since the last pass**, all unit-tested but never used in the
+   running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
+   error details window, diff/merge tool settings and "Open in diff tool" menus.
 3. **Packaging (later):** release builds per OS (cargo-dist or CI artifacts).
 
 ## Context
@@ -127,18 +128,18 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 ### Phase 5: Polish and packaging
 - [x] Keyboard shortcuts: open (Cmd/Ctrl+O), close tab (W), refresh (F5, R), Changes/History views (1/2), next tab (Ctrl+Tab), commit (Cmd/Ctrl+Enter)
 - [x] Dark/light theme, zoom
-- [~] Settings: theme, zoom, diff context, log page size, highlighting, pull mode, fetch prune. **No external diff/merge tool settings.**
+- [x] Settings: theme, zoom, diff context, log page size, highlighting, pull mode, fetch prune, external diff/merge tool (empty = git's `diff.tool`/`merge.tool`; with none configured you get a clear error instead of git falling back to a terminal tool). "Open in diff tool" is in the context menus for unstaged and staged files, commit files and compare files. The diff tool runs detached and failures are reported.
 - [x] Error reporting: toasts with a cleaned-up summary. Failed ops and clone also have a "Details…" button that opens a window with git's full output, selectable and copyable. View → "Last error details…" reopens it after the toast is gone. Not yet clicked through in the running app.
 - [x] Large-repo safeguards: paged log, diffs capped at 50,000 lines with a warning
 - [ ] Release builds per OS (cargo-dist or CI artifacts)
 
 ## Verification
-- [x] **Core integration tests** (`crates/oxigit-core/tests/`, 72 tests): hunk/line staging, ff vs no-ff vs
+- [x] **Core integration tests** (`crates/oxigit-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs
   squash merge, conflict resolve/continue/abort, rebase incl. conflicts/skip/autostash, interactive rebase
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
-  trip, tags, worktree add/remove/prune, compare (ahead/behind, three-dot diff, unrelated histories), push/fetch/force-with-lease against a local bare remote.
+  trip, tags, worktree add/remove/prune, compare (ahead/behind, three-dot diff, unrelated histories), external diff/merge tools via fake tools in git config, push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
-- [x] **App unit tests** (46): dialogs, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
+- [x] **App unit tests** (47): dialogs, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
 - [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.

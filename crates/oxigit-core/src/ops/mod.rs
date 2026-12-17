@@ -2,6 +2,9 @@
 //! credential helpers and signing behave exactly as in a terminal.
 
 mod rebase;
+mod tools;
+
+pub(crate) use tools::ToolKind;
 
 use std::path::{Path, PathBuf};
 
@@ -96,6 +99,8 @@ pub enum Op {
     },
     MergeTool {
         path: String,
+        /// Tool name; `None` uses git's `merge.tool`.
+        tool: Option<String>,
     },
     Reset {
         target: String,
@@ -219,7 +224,7 @@ impl Op {
             Skip => "Skip".into(),
             ResolveConflict { path, side } => format!("Resolve {path} using {side:?}"),
             MarkResolved { paths } => format!("Mark {} resolved", count(paths)),
-            MergeTool { path } => format!("Merge tool for {path}"),
+            MergeTool { path, .. } => format!("Merge tool for {path}"),
             Reset { target, mode } => format!("Reset ({mode:?}) to {}", short(target)),
             Revert { commit } => format!("Revert {}", short(commit)),
             CherryPick { commits } => match commits.as_slice() {
@@ -397,7 +402,10 @@ impl Repo {
             },
             ResolveConflict { path, side } => self.resolve_conflict(cli, path, *side),
             MarkResolved { paths } => run(&args_with_paths(&["add", "-A"], paths)),
-            MergeTool { path } => run(&["mergetool", "--no-prompt", "--", path]),
+            MergeTool { path, tool } => {
+                let tool = self.resolve_tool(ToolKind::Merge, tool.as_deref())?;
+                run(&["mergetool", "--no-prompt", &format!("--tool={tool}"), "--", path])
+            }
             Reset { target, mode } => {
                 let m = match mode {
                     ResetMode::Soft => "--soft",

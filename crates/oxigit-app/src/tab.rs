@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use oxigit_core::model::{CommitInfo, LogData, RepoSnapshot};
+use oxigit_core::model::{CommitInfo, DiffTarget, LogData, RepoSnapshot};
 use oxigit_core::{CommandRecord, Op, Repo};
 
 use crate::dialogs::Dialog;
@@ -35,6 +35,13 @@ pub enum Action {
     ShowView(View),
     /// Compare a ref with HEAD.
     Compare(String),
+    /// Open a file in the external diff tool.
+    DiffTool {
+        target: DiffTarget,
+        path: String,
+    },
+    /// Resolve a conflicted file in the external merge tool.
+    MergeTool(String),
     /// Close the comparison and return to history.
     CloseCompare,
     StartInteractiveRebase {
@@ -338,6 +345,16 @@ impl RepoTab {
         for a in actions {
             match a {
                 Action::Run(op) => self.send(Request::Run(op)),
+                Action::DiffTool { target, path } => {
+                    self.send(Request::LaunchDiffTool {
+                        target,
+                        path,
+                        tool: crate::settings::tool(&settings.diff_tool),
+                    });
+                }
+                Action::MergeTool(path) => {
+                    self.send(Request::Run(Op::MergeTool { path, tool: crate::settings::tool(&settings.merge_tool) }));
+                }
                 Action::Dialog(d) => self.dialog = Some(d),
                 Action::Checkout(target) => {
                     let dirty = self.snapshot.as_ref().is_some_and(|s| s.status.has_tracked_changes());

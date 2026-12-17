@@ -462,6 +462,26 @@ impl OxigitApp {
                 ui.label("Prune on fetch");
                 ui.checkbox(&mut self.settings.fetch_prune, "");
                 ui.end_row();
+                ui.label("Diff tool");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.diff_tool)
+                        .hint_text("from git config (diff.tool)")
+                        .desired_width(200.0),
+                )
+                .on_hover_text(
+                    "A git difftool name, e.g. meld, kdiff3, vscode, bc. Leave empty to use git's diff.tool.",
+                );
+                ui.end_row();
+                ui.label("Merge tool");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.merge_tool)
+                        .hint_text("from git config (merge.tool)")
+                        .desired_width(200.0),
+                )
+                .on_hover_text(
+                    "A git mergetool name, e.g. meld, kdiff3, vscode, bc. Leave empty to use git's merge.tool.",
+                );
+                ui.end_row();
             });
         });
         self.show_settings = open;

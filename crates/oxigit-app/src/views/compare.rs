@@ -1,7 +1,7 @@
 //! Comparison of a ref with HEAD: commits on each side and the changes the ref brings.
 
 use egui::{RichText, Ui};
-use oxigit_core::model::CommitInfo;
+use oxigit_core::model::{CommitInfo, DiffTarget};
 
 use crate::settings::Settings;
 use crate::tab::{Action, CompareState, View};
@@ -62,6 +62,20 @@ pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &Settings
                 if r.inner.clicked() {
                     *selected_file = i;
                 }
+                r.inner.context_menu(|ui| {
+                    if ui.button("Open in diff tool").clicked() {
+                        let from = data.merge_base.clone().unwrap_or_else(|| data.base.clone());
+                        actions.push(Action::DiffTool {
+                            target: DiffTarget::Range { from, to: data.other.clone() },
+                            path: f.diff.path.clone(),
+                        });
+                        ui.close();
+                    }
+                    if ui.button("Copy path").clicked() {
+                        actions.push(Action::Copy(f.diff.path.clone()));
+                        ui.close();
+                    }
+                });
             }
         });
     });

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use oxigit_core::model::{CommitInfo, FileDiff, LogData, RepoSnapshot, TodoItem};
+use oxigit_core::model::{CommitInfo, DiffTarget, FileDiff, LogData, RepoSnapshot, TodoItem};
 use oxigit_core::{CommandRecord, Op, Repo};
 
 use crate::highlight::{self, Highlighted};
@@ -28,6 +28,12 @@ pub enum Request {
     LoadCompare {
         base: String,
         other: String,
+    },
+    /// Open a file in the external diff tool, without waiting for it.
+    LaunchDiffTool {
+        target: DiffTarget,
+        path: String,
+        tool: Option<String>,
     },
     Run(Op),
     SetOptions(Options),
@@ -193,6 +199,24 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     }))),
                     Err(e) => send(Response::Error(e.to_string())),
                 },
+                Request::LaunchDiffTool { target, path, tool } => {
+                    match repo.launch_difftool(&target, &path, tool.as_deref()) {
+                        Ok(handle) => {
+                            // Report a failure once the tool exits, without blocking this thread.
+                            let (tx, notify) = (tx.clone(), notify.clone());
+                            thread::spawn(move || {
+                                let err = match handle.join() {
+                                    Ok(Ok(())) => return,
+                                    Ok(Err(e)) => e.to_string(),
+                                    Err(_) => "diff tool thread panicked".into(),
+                                };
+                                let _ = tx.send(Response::Error(format!("Diff tool for {path}: {err}")));
+                                notify();
+                            });
+                        }
+                        Err(e) => send(Response::Error(e.to_string())),
+                    }
+                }
                 Request::LoadRebaseTodo { base } => match repo.rebase_todo(base.as_deref()) {
                     Ok(items) => send(Response::RebaseTodo { base, items }),
                     Err(e) => send(Response::Error(e.to_string())),
@@ -329,6 +353,46 @@ mod tests {
         w.send(Request::LoadCompare { base: "HEAD".into(), other: "nope".into() });
         let seen = wait_for(&w, |r| matches!(r, Response::Compare(_) | Response::Error(_)));
         assert!(matches!(seen.last(), Some(Response::Error(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launches_diff_tool_and_reports_failures() {
+        let (d, mut r) = repo();
+        let empty = d.path().join(".git/empty-global");
+        std::fs::write(&empty, "").unwrap();
+        r.set_env("GIT_CONFIG_GLOBAL", empty.to_string_lossy().into_owned());
+        r.set_env("GIT_CONFIG_NOSYSTEM", "1");
+        let out = d.path().join(".git/tool.out");
+        git(d.path(), &["config", "difftool.fake.cmd", &format!("cat \"$REMOTE\" > '{}'", out.display())]);
+        git(d.path(), &["config", "difftool.broken.cmd", "exit 3"]);
+        std::fs::write(d.path().join("a.rs"), "changed\n").unwrap();
+        let w = Worker::spawn(r, Options::default(), Arc::new(|| {}));
+
+        let launch = |tool: Option<&str>| Request::LaunchDiffTool {
+            target: DiffTarget::Unstaged,
+            path: "a.rs".into(),
+            tool: tool.map(String::from),
+        };
+        // No tool anywhere: an error, immediately.
+        w.send(launch(None));
+        let seen = wait_for(&w, |r| matches!(r, Response::Error(_)));
+        assert!(matches!(seen.last(), Some(Response::Error(e)) if e.contains("No diff tool configured")));
+
+        // The tool runs in the background and the worker stays responsive.
+        w.send(launch(Some("fake")));
+        w.send(Request::Refresh);
+        wait_for(&w, |r| matches!(r, Response::Log(_)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::fs::read_to_string(&out).ok().as_deref() != Some("changed\n") {
+            assert!(std::time::Instant::now() < deadline, "tool never ran");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // A tool that fails after launching is reported too.
+        w.send(launch(Some("broken")));
+        let seen = wait_for(&w, |r| matches!(r, Response::Error(_)));
+        assert!(matches!(seen.last(), Some(Response::Error(e)) if e.contains("difftool")), "{seen:?}");
     }
 
     #[test]

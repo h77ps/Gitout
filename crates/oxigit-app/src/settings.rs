@@ -20,6 +20,15 @@ pub struct Settings {
     pub show_command_log: bool,
     pub pull_rebase: bool,
     pub fetch_prune: bool,
+    /// External diff tool name (as in `git difftool --tool`); empty uses git config.
+    pub diff_tool: String,
+    /// External merge tool name; empty uses git config.
+    pub merge_tool: String,
+}
+
+/// A tool setting as an override: `None` when empty, so git config decides.
+pub fn tool(name: &str) -> Option<String> {
+    Some(name.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 impl Default for Settings {
@@ -36,6 +45,8 @@ impl Default for Settings {
             show_command_log: false,
             pull_rebase: false,
             fetch_prune: true,
+            diff_tool: String::new(),
+            merge_tool: String::new(),
         }
     }
 }

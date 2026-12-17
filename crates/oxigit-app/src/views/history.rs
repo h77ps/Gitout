@@ -6,7 +6,7 @@ use egui::{Color32, Painter, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2};
 use egui_extras::{Column, TableBuilder};
 use oxigit_core::Op;
 use oxigit_core::graph::{GraphRow, Segment};
-use oxigit_core::model::{CommitInfo, LogData, RefKind, RefLabel, ResetMode};
+use oxigit_core::model::{CommitInfo, DiffTarget, LogData, RefKind, RefLabel, ResetMode};
 
 use crate::dialogs::Dialog;
 use crate::settings::Settings;
@@ -448,6 +448,13 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
                     if ui.button("Checkout this version of the file").clicked() {
                         actions
                             .push(Action::Run(Op::CheckoutFileAt { rev: info.id.clone(), path: f.diff.path.clone() }));
+                        ui.close();
+                    }
+                    if ui.button("Open in diff tool").clicked() {
+                        actions.push(Action::DiffTool {
+                            target: DiffTarget::Commit(info.id.clone()),
+                            path: f.diff.path.clone(),
+                        });
                         ui.close();
                     }
                     if ui.button("Copy path").clicked() {

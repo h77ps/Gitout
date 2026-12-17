@@ -215,6 +215,19 @@ pub struct Hunk {
     pub lines: Vec<DiffLine>,
 }
 
+/// What an external diff tool should show for a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffTarget {
+    /// Index vs working tree.
+    Unstaged,
+    /// HEAD vs index.
+    Staged,
+    /// A commit vs its first parent.
+    Commit(String),
+    /// Between two revisions.
+    Range { from: String, to: String },
+}
+
 /// How `other` relates to `base` (see [`crate::Repo::compare`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comparison {
