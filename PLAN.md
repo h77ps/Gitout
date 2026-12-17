@@ -11,8 +11,13 @@
 Development is local only: no remote, no CI pipeline. Before every commit, run the local gates:
 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 
-1. **Manual end-to-end pass** (see Verification): `cargo run -p oxigit` on a real repo. This has not been done
-   since the app first compiled.
+1. **Finish the manual end-to-end pass** (see Verification). Done on 2026-12-17: the app launches, opens a
+   repo from argv and renders correctly. Live refresh picked up terminal `git add`, `commit`, a conflicting
+   `merge` (banner and conflict controls appeared) and `worktree add` within about 1.5s. **Not yet done:** anything that
+   needs clicking (dialogs, staging hunks, the rebase editor, push), because this machine has no input
+   automation (xdotool/Xvfb). This needs either a person clicking through or xdotool installed. (Automated
+   runs: unset `WAYLAND_DISPLAY` so the app runs on XWayland, and set `XDG_DATA_HOME`/`XDG_CONFIG_HOME` to a
+   scratch dir so your real settings and recent repos stay untouched.)
 2. **Close the feature gaps below**, roughly in this order:
    - Compare branch/commit with HEAD (in the branch context menu)
    - Cherry-pick a range or multi-selection (core `Op::CherryPick` already takes a `Vec`; the history view sends one commit)
@@ -138,7 +143,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   trip, tags, worktree add/remove/prune, push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
 - [x] **App unit tests** (35): dialogs, rebase editor, worker, watcher, highlighting, utilities.
-- [ ] **Manual end-to-end** with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
+- [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.
 - [x] **Local gates** (fmt, clippy `-D warnings`, tests) pass on Linux.
