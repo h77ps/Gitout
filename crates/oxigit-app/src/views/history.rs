@@ -1,10 +1,12 @@
 //! Commit history with graph, and the selected commit's details.
 
+use std::collections::BTreeSet;
+
 use egui::{Color32, Painter, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2};
 use egui_extras::{Column, TableBuilder};
 use oxigit_core::Op;
 use oxigit_core::graph::{GraphRow, Segment};
-use oxigit_core::model::{CommitInfo, RefKind, RefLabel, ResetMode};
+use oxigit_core::model::{CommitInfo, LogData, RefKind, RefLabel, ResetMode};
 
 use crate::dialogs::Dialog;
 use crate::settings::Settings;
@@ -173,6 +175,20 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         if !tab.history_filter.is_empty() && ui.small_button("✖").clicked() {
             tab.history_filter.clear();
         }
+        if let Some(log) = &tab.log
+            && !tab.picked.is_empty()
+        {
+            ui.separator();
+            let order = picked_order(log, &tab.picked);
+            ui.label(format!("{} selected", order.len()));
+            if !order.is_empty() && ui.button(format!("Cherry-pick {}", order.len())).clicked() {
+                actions.push(cherry_pick_many(log, order));
+            }
+            if ui.small_button("Clear").on_hover_text("Clear selection").clicked() {
+                tab.picked.clear();
+            }
+            ui.separator();
+        }
         if let Some(log) = &tab.log {
             ui.weak(format!("{} commits{}", log.commits.len(), if log.truncated { "+" } else { "" }));
             if log.truncated && ui.small_button("Load more").clicked() {
@@ -230,6 +246,8 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
         }
     }
     let selected = tab.selected_commit.clone();
+    let picked = tab.picked.clone();
+    let mut new_picked: Option<BTreeSet<String>> = None;
     let empty = Vec::new();
     builder
         .header(20.0, |mut h| {
@@ -254,7 +272,7 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 let idx = visible[row.index()];
                 let c = &log.commits[idx];
                 let labels = log.labels.get(&c.id).unwrap_or(&empty);
-                row.set_selected(selected.as_deref() == Some(c.id.as_str()));
+                row.set_selected(selected.as_deref() == Some(c.id.as_str()) || picked.contains(&c.id));
                 row.col(|ui| {
                     let rect = ui.max_rect();
                     let rect =
@@ -291,16 +309,82 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
                 });
                 let resp = row.response();
                 if resp.clicked() {
-                    actions.push(Action::SelectCommit(c.id.clone()));
+                    let mods = resp.ctx.input(|i| i.modifiers);
+                    if mods.command {
+                        // Toggle; the first Ctrl+click also keeps the current commit.
+                        let mut p = picked.clone();
+                        if p.is_empty()
+                            && let Some(s) = &selected
+                        {
+                            p.insert(s.clone());
+                        }
+                        if !p.remove(&c.id) {
+                            p.insert(c.id.clone());
+                        }
+                        new_picked = Some(p);
+                    } else if mods.shift {
+                        let ids: Vec<String> = visible.iter().map(|&i| log.commits[i].id.clone()).collect();
+                        new_picked = Some(
+                            util::range_between(&ids, selected.as_deref().unwrap_or(""), &c.id).into_iter().collect(),
+                        );
+                    } else {
+                        actions.push(Action::SelectCommit(c.id.clone()));
+                        new_picked = Some(BTreeSet::new());
+                    }
                 }
                 if resp.double_clicked()
                     && let Some(b) = labels.iter().find(|l| l.kind == RefKind::LocalBranch && !l.is_head)
                 {
                     actions.push(Action::Checkout(b.name.clone()));
                 }
-                resp.context_menu(|ui| commit_menu(ui, c, labels, actions));
+                resp.context_menu(|ui| {
+                    if picked.len() > 1 && picked.contains(&c.id) {
+                        let order = picked_order(log, &picked);
+                        if ui.button(format!("Cherry-pick {} commits…", order.len())).clicked() {
+                            actions.push(cherry_pick_many(log, order));
+                            ui.close();
+                        }
+                        if ui.button("Copy SHAs").clicked() {
+                            actions.push(Action::Copy(picked_order(log, &picked).join("\n")));
+                            ui.close();
+                        }
+                        if ui.button("Clear selection").clicked() {
+                            new_picked = Some(BTreeSet::new());
+                            ui.close();
+                        }
+                    } else {
+                        commit_menu(ui, c, labels, actions);
+                    }
+                });
             });
         });
+    if let Some(p) = new_picked {
+        tab.picked = p;
+    }
+}
+
+/// Picked commits that are in the loaded log, oldest first.
+fn picked_order(log: &LogData, picked: &BTreeSet<String>) -> Vec<String> {
+    let ids: Vec<String> = log.commits.iter().map(|c| c.id.clone()).collect();
+    util::oldest_first(&ids, picked)
+}
+
+fn cherry_pick_many(log: &LogData, order: Vec<String>) -> Action {
+    let lines: Vec<String> = order
+        .iter()
+        .filter_map(|id| log.commits.iter().find(|c| &c.id == id))
+        .map(|c| format!("{} {}", c.short_id, c.summary))
+        .collect();
+    Action::Dialog(Dialog::Confirm {
+        title: "Cherry-pick".into(),
+        message: format!(
+            "Apply these {} commits, oldest first, on top of the current branch?\n\n{}",
+            order.len(),
+            lines.join("\n")
+        ),
+        op: Op::CherryPick { commits: order },
+        danger: false,
+    })
 }
 
 fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec<Action>) {
@@ -388,6 +472,44 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &Settings, actions: &mut Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn log_of(ids: &[&str]) -> LogData {
+        let commit = |id: &str| CommitInfo {
+            id: id.into(),
+            short_id: id.into(),
+            summary: format!("msg {id}"),
+            message: String::new(),
+            author_name: String::new(),
+            author_email: String::new(),
+            author_time: 0,
+            author_offset: 0,
+            committer_name: String::new(),
+            committer_email: String::new(),
+            committer_time: 0,
+            parents: vec![],
+        };
+        LogData {
+            commits: ids.iter().map(|i| commit(i)).collect(),
+            graph: vec![],
+            labels: Default::default(),
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn cherry_pick_many_applies_oldest_first() {
+        let log = log_of(&["c3", "c2", "c1"]);
+        let picked: BTreeSet<String> = ["c3".to_string(), "c1".to_string()].into();
+        let order = picked_order(&log, &picked);
+        assert_eq!(order, ["c1", "c3"]);
+        match cherry_pick_many(&log, order) {
+            Action::Dialog(Dialog::Confirm { op: Op::CherryPick { commits }, message, .. }) => {
+                assert_eq!(commits, ["c1", "c3"]);
+                assert!(message.find("msg c1").unwrap() < message.find("msg c3").unwrap());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     use oxigit_core::graph::GraphLine;
 
     #[test]

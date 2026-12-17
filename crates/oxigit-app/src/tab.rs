@@ -128,6 +128,8 @@ pub struct RepoTab {
     pub selected_commit: Option<String>,
     pub commit_detail: Option<CommitDetail>,
     pub compare: Option<CompareState>,
+    /// Commits marked with Ctrl/Shift+click in history (for cherry-picking several).
+    pub picked: BTreeSet<String>,
     pub scroll_to_selected: bool,
     pub history_filter: String,
 
@@ -177,6 +179,7 @@ impl RepoTab {
             selected_commit: None,
             commit_detail: None,
             compare: None,
+            picked: BTreeSet::new(),
             scroll_to_selected: false,
             history_filter: String::new(),
             selected_change: None,

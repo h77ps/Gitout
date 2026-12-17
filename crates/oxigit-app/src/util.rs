@@ -72,9 +72,45 @@ pub fn local_name_for_remote(remote_branch: &str, remotes: &[String]) -> String 
         .to_string()
 }
 
+/// Commits from `anchor` to `target` inclusive, in `log` order (newest first).
+/// If `anchor` is not in the log, just `target`; if `target` is not, nothing.
+pub fn range_between(log: &[String], anchor: &str, target: &str) -> Vec<String> {
+    let Some(ib) = log.iter().position(|id| id == target) else { return Vec::new() };
+    let ia = log.iter().position(|id| id == anchor).unwrap_or(ib);
+    let (lo, hi) = if ia <= ib { (ia, ib) } else { (ib, ia) };
+    log[lo..=hi].to_vec()
+}
+
+/// The `picked` commits that are in `log` (newest first), oldest first:
+/// the order to cherry-pick them in.
+pub fn oldest_first(log: &[String], picked: &std::collections::BTreeSet<String>) -> Vec<String> {
+    log.iter().rev().filter(|id| picked.contains(*id)).cloned().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn range_between_is_inclusive_in_either_direction() {
+        let log = ids(&["e", "d", "c", "b", "a"]); // newest first
+        assert_eq!(range_between(&log, "d", "b"), ids(&["d", "c", "b"]));
+        assert_eq!(range_between(&log, "b", "d"), ids(&["d", "c", "b"]));
+        assert_eq!(range_between(&log, "c", "c"), ids(&["c"]));
+        assert_eq!(range_between(&log, "zzz", "c"), ids(&["c"]), "unknown anchor: just the target");
+        assert!(range_between(&log, "c", "zzz").is_empty(), "unknown target: nothing");
+    }
+
+    #[test]
+    fn oldest_first_follows_log_order_and_drops_unknown_ids() {
+        let log = ids(&["e", "d", "c", "b", "a"]);
+        let picked: std::collections::BTreeSet<String> = ids(&["b", "e", "gone", "d"]).into_iter().collect();
+        assert_eq!(oldest_first(&log, &picked), ids(&["b", "d", "e"]));
+    }
 
     #[test]
     fn relative_times() {
