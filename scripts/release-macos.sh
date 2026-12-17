@@ -38,9 +38,9 @@ iconutil -c icns "$iconset" -o "$app/Contents/Resources/oxigit.icns"
 codesign --force --deep --sign - "$app"
 
 name="oxigit-$version-macos-universal"
-cp README.md LICENSE-MIT LICENSE-APACHE "$dist/"
+cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$dist/"
 rm -f "$dist/$name.zip"
-(cd "$dist" && ditto -c -k --keepParent Oxigit.app "$name.zip" && zip -q "$name.zip" README.md LICENSE-MIT LICENSE-APACHE)
-rm -rf "$app" "$dist/README.md" "$dist/LICENSE-MIT" "$dist/LICENSE-APACHE"
+(cd "$dist" && ditto -c -k --keepParent Oxigit.app "$name.zip" && zip -q "$name.zip" README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md)
+rm -rf "$app" "$dist/README.md" "$dist/LICENSE-MIT" "$dist/LICENSE-APACHE" "$dist/THIRD_PARTY_NOTICES.md"
 (cd "$dist" && shasum -a 256 "$name.zip")
 echo "built $dist/$name.zip"

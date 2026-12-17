@@ -9,7 +9,14 @@ targets=("$@")
 [ ${#targets[@]} -eq 0 ] && targets=(linux windows)
 dist=dist
 mkdir -p "$dist"
-docs=(README.md LICENSE-MIT LICENSE-APACHE)
+docs=(README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md)
+
+# Refresh the attribution files; refuse to release if they were stale, so the tag matches what ships.
+scripts/third_party_notices.py >/dev/null 2>&1
+if ! git diff --quiet -- THIRD_PARTY_NOTICES.md crates/oxigit-app/assets/third_party.txt; then
+    echo "THIRD_PARTY_NOTICES.md was out of date and has been regenerated: commit it, then rerun." >&2
+    exit 1
+fi
 
 build_linux() {
     cargo build --release --locked -p oxigit

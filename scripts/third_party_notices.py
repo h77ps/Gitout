@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Generate the open-source attribution files for Oxigit.
+
+Writes:
+  THIRD_PARTY_NOTICES.md                     full notices with license texts (shipped in releases)
+  crates/oxigit-app/assets/third_party.txt   one line per component, shown in the About window
+
+Walks the normal (non-dev, non-build) dependency graph of the `oxigit` binary from
+`cargo metadata`, for every target platform, and copies each crate's license files from the
+cargo registry. `-sys` crates are searched one level deeper so the licenses of the C libraries
+they compile in (libgit2, libssh2, zlib, ...) are included too. Identical texts are printed once.
+
+Usage: scripts/third_party_notices.py   (run from anywhere inside the repo)
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+ROOT = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+LICENSE_RE = re.compile(r"^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|UNLICENSE)([-_.].*)?$", re.I)
+
+# Components bundled as files rather than crates.
+ASSETS = [
+    {
+        "name": "Inter",
+        "what": "UI font (subset to remove private-use glyphs)",
+        "license": "OFL-1.1",
+        "url": "https://github.com/rsms/inter",
+        "files": ["crates/oxigit-app/assets/fonts/Inter-OFL.txt"],
+    },
+    {
+        "name": "JetBrains Mono",
+        "what": "code font (subset to remove private-use glyphs)",
+        "license": "OFL-1.1",
+        "url": "https://github.com/JetBrains/JetBrainsMono",
+        "files": ["crates/oxigit-app/assets/fonts/JetBrainsMono-OFL.txt"],
+    },
+    {
+        "name": "Phosphor Icons",
+        "what": "icon font, bundled through the egui-phosphor crate",
+        "license": "MIT",
+        "url": "https://github.com/phosphor-icons/homepage",
+        "files": ["packaging/licenses/Phosphor-MIT.txt"],
+    },
+]
+
+
+# Release targets: only crates that can end up in one of these binaries are listed.
+TARGETS = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+
+def metadata(target):
+    out = subprocess.check_output(
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
+        cwd=ROOT,
+        text=True,
+    )
+    return json.loads(out)
+
+
+def shipped_packages(meta):
+    """Packages reachable from the oxigit binary through normal dependencies."""
+    pkgs = {p["id"]: p for p in meta["packages"]}
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    start = next(p["id"] for p in meta["packages"] if p["name"] == "oxigit")
+    seen, stack = set(), [start]
+    while stack:
+        pid = stack.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        for dep in nodes[pid]["deps"]:
+            if any(k["kind"] is None for k in dep["dep_kinds"]):
+                stack.append(dep["pkg"])
+    workspace = set(meta["workspace_members"])
+    return {i: pkgs[i] for i in seen if i not in workspace}
+
+
+def license_files(pkg):
+    root = os.path.dirname(pkg["manifest_path"])
+    found = []
+    depth = 2 if pkg["name"].endswith("-sys") else 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel = os.path.relpath(dirpath, root)
+        level = 0 if rel == "." else rel.count(os.sep) + 1
+        if level >= depth:
+            dirnames[:] = []
+        dirnames[:] = [d for d in dirnames if not d.startswith((".", "test", "example", "bench", "doc"))]
+        for f in sorted(filenames):
+            if LICENSE_RE.match(f):
+                found.append(os.path.join(dirpath, f))
+    if pkg.get("license_file"):
+        lf = os.path.join(root, pkg["license_file"])
+        if os.path.isfile(lf) and lf not in found:
+            found.append(lf)
+    return [(os.path.relpath(p, root), p) for p in found]
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read().strip() + "\n"
+
+
+def main():
+    found = {}
+    for t in TARGETS:
+        found.update(shipped_packages(metadata(t)))
+    crates = sorted(found.values(), key=lambda p: (p["name"].lower(), p["version"]))
+
+    texts = {}  # text -> list of "who/which file"
+    order = []
+
+    def add_text(text, owner):
+        if text not in texts:
+            texts[text] = []
+            order.append(text)
+        texts[text].append(owner)
+
+    missing = []
+    for p in crates:
+        files = license_files(p)
+        if not files:
+            missing.append(p)
+        for rel, path in files:
+            add_text(read(path), f"{p['name']} {p['version']} ({rel})")
+    for a in ASSETS:
+        for f in a["files"]:
+            add_text(read(os.path.join(ROOT, f)), f"{a['name']} ({os.path.basename(f)})")
+
+    md = []
+    md.append("# Third-party notices\n")
+    md.append(
+        "Oxigit is built on open-source software. This file lists every component compiled into "
+        "or shipped with the `oxigit` binary, with its license, and reproduces the license texts "
+        "below. It is generated by `scripts/third_party_notices.py`; do not edit it by hand.\n"
+    )
+    md.append(
+        "Oxigit runs the [Git](https://git-scm.com) command-line tool (GPL-2.0) that is installed "
+        "on your system for all write operations. Git is not distributed with Oxigit.\n"
+    )
+    md.append("## Fonts and icons\n")
+    md.append("| Component | Used for | License |\n|---|---|---|")
+    for a in ASSETS:
+        md.append(f"| [{a['name']}]({a['url']}) | {a['what']} | {a['license']} |")
+    md.append("")
+    md.append(f"## Rust crates ({len(crates)})\n")
+    md.append(
+        "Some `-sys` crates compile in a C library; its license is included with the crate's "
+        "(notably libgit2, GPL-2.0 with the linking exception, through `libgit2-sys`).\n"
+    )
+    md.append("| Crate | Version | License | Source |\n|---|---|---|---|")
+    for p in crates:
+        repo = p.get("repository") or p.get("homepage") or f"https://crates.io/crates/{p['name']}"
+        lic = (p.get("license") or "see license file").replace("|", "\\|")
+        md.append(f"| {p['name']} | {p['version']} | {lic} | {repo} |")
+    md.append("")
+    if missing:
+        md.append("### Crates that ship no license file\n")
+        md.append(
+            "These crates declare their license only in `Cargo.toml`. Where Apache-2.0 is one of "
+            "the options, Oxigit uses them under Apache-2.0, whose text follows the list. For the "
+            "rest, the standard text of the named license applies, with the copyright notice found "
+            "in the crate's repository.\n"
+        )
+        for p in missing:
+            md.append(f"- {p['name']} {p['version']}: {p.get('license')}")
+        md.append("")
+        md.append("#### Apache License 2.0\n")
+        md.append("```text\n" + read(os.path.join(ROOT, "LICENSE-APACHE")) + "```\n")
+        for title, f in [("MIT License", "SPDX-MIT.txt"), ("Boost Software License 1.0", "SPDX-BSL-1.0.txt")]:
+            md.append(f"#### {title}\n")
+            md.append("```text\n" + read(os.path.join(ROOT, "packaging/licenses", f)) + "```\n")
+    md.append("## License texts\n")
+    for i, text in enumerate(order, 1):
+        owners = texts[text]
+        md.append(f"### Text {i}\n")
+        md.append("Applies to: " + ", ".join(owners) + "\n")
+        fence = "````" if "```" in text else "```"
+        md.append(f"{fence}text\n{text}{fence}\n")
+
+    with open(os.path.join(ROOT, "THIRD_PARTY_NOTICES.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(md))
+
+    lines = [f"{a['name']}\t{a['license']}\t{a['url']}" for a in ASSETS]
+    for p in crates:
+        repo = p.get("repository") or p.get("homepage") or f"https://crates.io/crates/{p['name']}"
+        lines.append(f"{p['name']} {p['version']}\t{p.get('license') or 'see notices'}\t{repo}")
+    with open(os.path.join(ROOT, "crates/oxigit-app/assets/third_party.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+    print(f"{len(crates)} crates, {len(order)} distinct license texts, {len(missing)} without a license file")
+    for p in missing:
+        print(f"  no license file: {p['name']} {p['version']} ({p.get('license')})", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

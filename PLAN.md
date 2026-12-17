@@ -132,6 +132,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 ### Phase 5: Polish and packaging
 - [x] Keyboard shortcuts: open (Cmd/Ctrl+O), close tab (W), refresh (F5, R), Changes/History views (1/2), next tab (Ctrl+Tab), commit (Cmd/Ctrl+Enter)
 - [x] Dark/light theme, zoom
+- [x] About window: author (Alexander Tsanoff), license, "Built with" credits, and an expandable list of all bundled open-source components (from `assets/third_party.txt`). `scripts/third_party_notices.py` generates that list and `THIRD_PARTY_NOTICES.md` (license texts for every crate in the Linux/Windows/macOS builds, libgit2's bundled C code, fonts, icons). Release scripts ship the notices and refuse to run if they are stale.
 - [x] Modern look (`theme.rs`): bundled Inter, Inter SemiBold and JetBrains Mono, all subset to drop private-use glyphs that would hide the icons (a test guards this); Phosphor icons (`egui-phosphor`) instead of emoji; custom dark and light palettes with a darker sidebar and tab strip, flat toolbar buttons, accent primary buttons (Commit, Continue, Open), small-caps section titles, M/A/D badges, rounded ref labels in history, softer shadows, and a window clear colour that matches the theme. Checked from screenshots in both themes.
 - [x] Settings: theme, zoom, diff context, log page size, highlighting, pull mode, fetch prune, external diff/merge tool (empty = git's `diff.tool`/`merge.tool`; with none configured you get a clear error instead of git falling back to a terminal tool). "Open in diff tool" is in the context menus for unstaged and staged files, commit files and compare files. The diff tool runs detached and failures are reported.
 - [x] Error reporting: toasts with a cleaned-up summary. Failed ops and clone also have a "Details…" button that opens a window with git's full output, selectable and copyable. View → "Last error details…" reopens it after the toast is gone. Not yet clicked through in the running app.
@@ -153,7 +154,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
   trip, tags, worktree add/remove/prune, compare (ahead/behind, three-dot diff, unrelated histories), external diff/merge tools via fake tools in git config, push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
-- [x] **App unit tests** (58): theme, dialogs, file tree, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
+- [x] **App unit tests** (59): theme, dialogs, file tree, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
 - [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.
