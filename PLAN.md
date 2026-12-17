@@ -19,7 +19,6 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    runs: unset `WAYLAND_DISPLAY` so the app runs on XWayland, and set `XDG_DATA_HOME`/`XDG_CONFIG_HOME` to a
    scratch dir so your real settings and recent repos stay untouched.)
 2. **Close the feature gaps below**, roughly in this order:
-   - Drag to reorder in the interactive rebase editor (it has up/down buttons now)
    - External diff/merge tool settings (merge tool currently relies on git's `merge.tool` config)
    - Error details dialog (errors only show as toasts, kept for 12s)
 3. **Packaging (later):** release builds per OS (cargo-dist or CI artifacts).
@@ -118,7 +117,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Merge: ff / no-ff / ff-only / squash
 - [x] Conflict UI: ours / theirs / external mergetool / mark resolved; continue / abort
 - [x] Rebase onto a branch or commit, with autostash
-- [~] Interactive rebase editor: actions per line, reword/squash messages, validation. Reordering uses up/down buttons, not drag.
+- [x] Interactive rebase editor: actions per line, reword/squash messages, validation, reordering by drag handle (with a drop indicator) or up/down buttons. Drag not yet tried in the running app.
 - [x] Edit stops, continue / skip / abort
 - [x] In-progress banner (merge/rebase/cherry-pick/revert)
 - [x] Worktrees: list (branch/lock/prunable), add (new branch, existing, detached), remove (force), lock/unlock, prune, open in a new tab
@@ -140,7 +139,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
   trip, tags, worktree add/remove/prune, compare (ahead/behind, three-dot diff, unrelated histories), push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
-- [x] **App unit tests** (42): dialogs, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
+- [x] **App unit tests** (45): dialogs, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
 - [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.
