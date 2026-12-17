@@ -245,13 +245,12 @@ impl OxigitApp {
         let mut close = None;
         ui.horizontal(|ui| {
             for (i, t) in self.tabs.iter().enumerate() {
-                let label = match t.current_branch() {
-                    Some(b) => format!("{}   {} {b}", t.name, icon::GIT_BRANCH),
-                    None => t.name.clone(),
-                };
                 let r = ui
-                    .add(egui::Button::selectable(i == self.active, label).min_size(egui::vec2(0.0, 26.0)))
-                    .on_hover_text(t.path.display().to_string());
+                    .add(egui::Button::selectable(i == self.active, t.name.as_str()).min_size(egui::vec2(0.0, 26.0)))
+                    .on_hover_text(match t.current_branch() {
+                        Some(b) => format!("{}\n{} {b}", t.path.display(), icon::GIT_BRANCH),
+                        None => t.path.display().to_string(),
+                    });
                 if r.clicked() {
                     self.active = i;
                 }

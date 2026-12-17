@@ -35,7 +35,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Acti
         .default_size(240.0)
         .min_size(160.0)
         .show(ui, |ui| {
-            sidebar::show(ui, tab, &mut actions);
+            sidebar::show(ui, tab, settings, &mut actions);
         });
     egui::CentralPanel::no_frame().show(ui, |ui| match tab.view {
         View::Changes => changes::show(ui, tab, settings, &mut actions),

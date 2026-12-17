@@ -218,3 +218,36 @@ fn log_of_unborn_is_empty() {
     let t = TestRepo::empty();
     assert!(t.repo.log(10).unwrap().commits.is_empty());
 }
+
+#[test]
+fn worktree_from_remote_branch_tracks_it_and_fetches_when_missing() {
+    let (t, remote) = with_remote();
+    t.git(&["branch", "fetched"]);
+    t.run(Op::Push { remote: s("origin"), branch: s("fetched"), set_upstream: false, force_with_lease: false });
+    let (_d, other) = clone_of(&remote);
+    // pushed after the clone, so `other` has never fetched them
+    t.git(&["branch", "later"]);
+    t.git(&["branch", "feature/later2"]);
+    t.run(Op::Push { remote: s("origin"), branch: s("later"), set_upstream: false, force_with_lease: false });
+    t.run(Op::Push { remote: s("origin"), branch: s("feature/later2"), set_upstream: false, force_with_lease: false });
+
+    let root = tempfile::TempDir::new().unwrap();
+    let add = |dir: &str, branch: &str| {
+        other
+            .execute(&Op::AddWorktree {
+                path: root.path().join(dir),
+                kind: WorktreeKind::Existing { branch: s(branch) },
+            })
+            .map(|_| ())
+    };
+    let upstream = |name: &str| other.branches().unwrap().into_iter().find(|b| b.name == name).and_then(|b| b.upstream);
+
+    add("a", "origin/fetched").unwrap();
+    assert_eq!(upstream("fetched").as_deref(), Some("origin/fetched"));
+    add("b", "later").unwrap();
+    assert_eq!(upstream("later").as_deref(), Some("origin/later"));
+    add("c", " origin/feature/later2 ").unwrap();
+    assert_eq!(upstream("feature/later2").as_deref(), Some("origin/feature/later2"));
+    assert!(add("d", "origin/nope").is_err());
+    assert!(add("e", "nope").is_err());
+}

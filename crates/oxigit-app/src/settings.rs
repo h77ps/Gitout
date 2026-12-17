@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,8 @@ pub struct Settings {
     pub merge_tool: String,
     /// Show working-copy changes grouped by folder instead of as a flat list.
     pub changes_tree: bool,
+    /// Favorite branches, keyed by the repository's main worktree path.
+    pub favorite_branches: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A tool setting as an override: `None` when empty, so git config decides.
@@ -50,6 +53,7 @@ impl Default for Settings {
             diff_tool: String::new(),
             merge_tool: String::new(),
             changes_tree: false,
+            favorite_branches: BTreeMap::new(),
         }
     }
 }
@@ -60,6 +64,23 @@ impl Settings {
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(MAX_RECENT);
+    }
+
+    /// The favorite branches of the repository whose main worktree is `repo`.
+    pub fn favorites(&self, repo: &Path) -> Option<&BTreeSet<String>> {
+        self.favorite_branches.get(&*repo.to_string_lossy())
+    }
+
+    /// Adds or removes a favorite branch.
+    pub fn toggle_favorite(&mut self, repo: &Path, branch: &str) {
+        let key = repo.to_string_lossy().into_owned();
+        let set = self.favorite_branches.entry(key.clone()).or_default();
+        if !set.remove(branch) {
+            set.insert(branch.to_string());
+        }
+        if set.is_empty() {
+            self.favorite_branches.remove(&key);
+        }
     }
 
     pub fn worker_options(&self) -> Options {
@@ -87,6 +108,22 @@ mod tests {
         s.add_recent(Path::new("/r10"));
         assert_eq!(s.recent[0], PathBuf::from("/r10"));
         assert_eq!(s.recent.iter().filter(|p| p.as_path() == Path::new("/r10")).count(), 1);
+    }
+
+    #[test]
+    fn favorites_toggle_per_repo_and_round_trip() {
+        let mut s = Settings::default();
+        let (a, b) = (Path::new("/a"), Path::new("/b"));
+        s.toggle_favorite(a, "main");
+        s.toggle_favorite(a, "dev");
+        s.toggle_favorite(b, "x");
+        assert_eq!(s.favorites(a).unwrap().iter().collect::<Vec<_>>(), ["dev", "main"]);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        s.toggle_favorite(b, "x");
+        assert!(s.favorites(b).is_none() && !s.favorite_branches.contains_key("/b"));
+        s.toggle_favorite(a, "dev");
+        assert_eq!(s.favorites(a).unwrap().len(), 1);
     }
 
     #[test]

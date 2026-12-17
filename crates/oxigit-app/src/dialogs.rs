@@ -316,17 +316,34 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
                     text_row(ui, "Start point (optional)", start, "HEAD");
                 }
                 WorktreeMode::Existing => {
-                    let branches: Vec<String> = snapshot
-                        .map(|s| s.branches.iter().filter(|b| !b.is_head).map(|b| b.name.clone()).collect())
-                        .unwrap_or_default();
-                    egui::ComboBox::from_id_salt("wt_branch")
-                        .selected_text(if branch.is_empty() { "Choose branch" } else { branch.as_str() })
-                        .width(300.0)
-                        .show_ui(ui, |ui| {
-                            for b in branches {
-                                ui.selectable_value(branch, b.clone(), b);
-                            }
-                        });
+                    let (local, remote) = worktree_branch_choices(snapshot);
+                    ui.label("Branch");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(branch)
+                                .desired_width(300.0)
+                                .hint_text("feature/x or origin/feature/x"),
+                        );
+                        ui.menu_button(egui_phosphor::regular::CARET_DOWN, |ui| {
+                            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                                for (title, names) in [("Local", &local), ("Remote", &remote)] {
+                                    if names.is_empty() {
+                                        continue;
+                                    }
+                                    ui.label(crate::theme::section_title(title));
+                                    for b in names {
+                                        if ui.selectable_label(branch == b, b).clicked() {
+                                            *branch = b.clone();
+                                            ui.close();
+                                        }
+                                    }
+                                }
+                            });
+                        })
+                        .response
+                        .on_hover_text("Choose a branch");
+                    });
+                    ui.weak("Type or paste any branch name. A remote branch is fetched if needed and checked out as a local branch that tracks it.");
                 }
                 WorktreeMode::Detached => {
                     text_row(ui, "Commit", start, "HEAD");
@@ -385,6 +402,14 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
         }
     }
     None
+}
+
+/// Branches offered for a new worktree: local ones not checked out here, and remote ones.
+fn worktree_branch_choices(snapshot: Option<&RepoSnapshot>) -> (Vec<String>, Vec<String>) {
+    let Some(s) = snapshot else { return Default::default() };
+    let local = s.branches.iter().filter(|b| !b.is_head).map(|b| b.name.clone()).collect();
+    let remote = s.remotes.iter().flat_map(|r| r.branches.iter()).map(|b| b.name.clone()).collect();
+    (local, remote)
 }
 
 fn short_target(t: &str) -> &str {

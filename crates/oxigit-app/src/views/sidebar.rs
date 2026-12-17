@@ -1,11 +1,15 @@
 //! Left sidebar: views, branches, remotes, tags, stashes, worktrees.
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
 use oxigit_core::Op;
 use oxigit_core::model::{BranchInfo, RepoSnapshot};
 
 use crate::dialogs::{Dialog, WorktreeMode};
+use crate::settings::Settings;
 use crate::tab::{Action, RepoTab, View};
 use crate::theme;
 use crate::util::{local_name_for_remote, name_matches};
@@ -42,7 +46,7 @@ fn new_branch_dialog(start: Option<String>, label: String) -> Action {
     Action::Dialog(Dialog::CreateBranch { start, start_label: label, name: String::new(), checkout: true })
 }
 
-pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
     let changes = tab
         .snapshot
         .as_ref()
@@ -105,7 +109,10 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
     };
     let filter = tab.sidebar_filter.clone();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        branches(ui, snap, &filter, actions);
+        let repo = repo_key(snap);
+        if let Some(b) = branches(ui, snap, settings.favorites(repo), &filter, actions) {
+            settings.toggle_favorite(repo, &b);
+        }
         remotes(ui, snap, &filter, actions);
         tags(ui, snap, &filter, actions);
         stashes(ui, snap, &filter, actions);
@@ -119,16 +126,72 @@ fn select_commit(id: &str, actions: &mut Vec<Action>) {
     actions.push(Action::ScrollToSelected);
 }
 
-fn branches(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+/// Path that identifies a repository across its worktrees: the main worktree.
+fn repo_key(snap: &RepoSnapshot) -> &Path {
+    snap.worktrees.iter().find(|w| w.is_main).map(|w| w.path.as_path()).unwrap_or(&snap.workdir)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BranchGroup {
+    Current,
+    Favorite,
+    Other,
+}
+
+/// Branches in sidebar order: the current branch, then favorites, then the rest, each group
+/// keeping the snapshot's (name) order.
+pub fn branch_order<'a>(
+    branches: &'a [BranchInfo],
+    favorites: Option<&BTreeSet<String>>,
+) -> Vec<(&'a BranchInfo, BranchGroup)> {
+    let mut v: Vec<_> = branches
+        .iter()
+        .map(|b| {
+            let g = if b.is_head {
+                BranchGroup::Current
+            } else if favorites.is_some_and(|f| f.contains(&b.name)) {
+                BranchGroup::Favorite
+            } else {
+                BranchGroup::Other
+            };
+            (b, g)
+        })
+        .collect();
+    v.sort_by_key(|(_, g)| *g);
+    v
+}
+
+/// Draws the branches section; returns a branch whose favorite state should toggle.
+fn branches(
+    ui: &mut Ui,
+    snap: &RepoSnapshot,
+    favorites: Option<&BTreeSet<String>>,
+    filter: &str,
+    actions: &mut Vec<Action>,
+) -> Option<String> {
     let add = ("New branch from HEAD", new_branch_dialog(None, "HEAD".into()));
     let current = snap.head.branch.clone().unwrap_or_else(|| "HEAD".into());
+    let mut toggle = None;
     if let Some(a) = section(ui, "sb_branches", format!("Branches  {}", snap.branches.len()), Some(add), |ui| {
         if snap.head.detached {
             ui.label(RichText::new(format!("{}  HEAD (detached)", icon::WARNING)).color(theme::WARNING));
         }
-        for b in snap.branches.iter().filter(|b| name_matches(&b.name, filter)) {
-            let mut text =
-                RichText::new(format!("{}  {}", if b.is_head { icon::CHECK } else { icon::GIT_BRANCH }, b.name));
+        let mut prev = None;
+        for (b, group) in
+            branch_order(&snap.branches, favorites).into_iter().filter(|(b, _)| name_matches(&b.name, filter))
+        {
+            if prev.is_some_and(|p| p != group) {
+                ui.add_space(2.0);
+                ui.separator();
+            }
+            prev = Some(group);
+            let favorite = favorites.is_some_and(|f| f.contains(&b.name));
+            let glyph = match group {
+                BranchGroup::Current => icon::CHECK,
+                BranchGroup::Favorite => icon::STAR,
+                BranchGroup::Other => icon::GIT_BRANCH,
+            };
+            let mut text = RichText::new(format!("{glyph}  {}", b.name));
             if b.is_head {
                 text = text.family(theme::semibold()).strong();
             }
@@ -140,6 +203,9 @@ fn branches(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Ac
                 if b.behind > 0 {
                     ui.label(RichText::new(format!("{}{}", icon::ARROW_DOWN, b.behind)).small().color(theme::WARNING));
                 }
+                if b.is_head && favorite {
+                    ui.label(RichText::new(icon::STAR).small()).on_hover_text("Favorite");
+                }
                 r
             });
             let r = r.inner.on_hover_text(branch_tooltip(b));
@@ -149,11 +215,20 @@ fn branches(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Ac
             if r.double_clicked() && !b.is_head {
                 actions.push(Action::Checkout(b.name.clone()));
             }
-            r.context_menu(|ui| branch_menu(ui, b, &current, snap, actions));
+            r.context_menu(|ui| {
+                let label = if favorite { "Remove from favorites" } else { "Add to favorites" };
+                if ui.button(format!("{}  {label}", icon::STAR)).clicked() {
+                    toggle = Some(b.name.clone());
+                    ui.close();
+                }
+                ui.separator();
+                branch_menu(ui, b, &current, snap, actions)
+            });
         }
     }) {
         actions.push(a);
     }
+    toggle
 }
 
 fn branch_tooltip(b: &BranchInfo) -> String {
@@ -574,6 +649,26 @@ mod tests {
             target: String::new(),
             summary: String::new(),
         }
+    }
+
+    #[test]
+    fn current_branch_first_then_favorites_then_the_rest() {
+        let mk = |name: &str, head: bool| BranchInfo { name: name.into(), is_head: head, ..branch(None) };
+        let branches = [mk("a", false), mk("b", false), mk("c", true), mk("d", false), mk("e", false)];
+        let names = |favs: Option<&BTreeSet<String>>| {
+            branch_order(&branches, favs).iter().map(|(b, g)| (b.name.clone(), *g)).collect::<Vec<_>>()
+        };
+        use BranchGroup::*;
+        let s = |v: &str| v.to_string();
+        assert_eq!(
+            names(None),
+            [(s("c"), Current), (s("a"), Other), (s("b"), Other), (s("d"), Other), (s("e"), Other)]
+        );
+        let favs: BTreeSet<String> = ["e", "b", "c", "gone"].map(String::from).into();
+        assert_eq!(
+            names(Some(&favs)),
+            [(s("c"), Current), (s("b"), Favorite), (s("e"), Favorite), (s("a"), Other), (s("d"), Other)]
+        );
     }
 
     #[test]

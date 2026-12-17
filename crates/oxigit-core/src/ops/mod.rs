@@ -278,11 +278,77 @@ fn args_with_paths<'a>(base: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
     v
 }
 
+/// Splits `remote/branch` using the longest matching remote name.
+fn split_remote<'a>(name: &'a str, remotes: &[String]) -> Option<(&'a str, &'a str)> {
+    remotes
+        .iter()
+        .filter(|r| name.len() > r.len() + 1 && name.starts_with(r.as_str()) && name.as_bytes()[r.len()] == b'/')
+        .max_by_key(|r| r.len())
+        .map(|r| (&name[..r.len()], &name[r.len() + 1..]))
+}
+
 fn p(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
 impl Repo {
+    /// Adds a worktree for an existing branch. `input` may be a local branch, `remote/branch`, or a
+    /// branch that exists only on a remote; remote branches are fetched if needed and checked out
+    /// as a local branch that tracks them.
+    fn add_worktree_for_branch(&self, cli: &GitCli, path: &str, input: &str) -> Result<String> {
+        let name = input.trim();
+        let name = name.strip_prefix("refs/heads/").or_else(|| name.strip_prefix("refs/remotes/")).unwrap_or(name);
+        if name.is_empty() {
+            return Err(Error::other("branch is required"));
+        }
+        let repo = self.git2()?;
+        let has = |r: &str| repo.find_reference(r).is_ok();
+        let run = |args: &[&str]| cli.run(args).map(|o| o.text());
+        if has(&format!("refs/heads/{name}")) {
+            return run(&["worktree", "add", path, name]);
+        }
+        let remotes: Vec<String> = repo.remotes()?.iter().flatten().flatten().map(str::to_string).collect();
+        let (remote, branch) = match split_remote(name, &remotes) {
+            Some((r, b)) => (r.to_string(), b),
+            None => {
+                let found: Vec<&String> = remotes.iter().filter(|r| has(&format!("refs/remotes/{r}/{name}"))).collect();
+                match found.as_slice() {
+                    [r] => ((*r).clone(), name),
+                    [] => {
+                        // not fetched yet: try origin first, then the other remotes
+                        let mut order: Vec<&String> = remotes.iter().filter(|r| *r == "origin").collect();
+                        order.extend(remotes.iter().filter(|r| *r != "origin"));
+                        let r = order
+                            .into_iter()
+                            .find(|r| run(&["fetch", r, name]).is_ok() && has(&format!("refs/remotes/{r}/{name}")))
+                            .ok_or_else(|| {
+                                Error::other(format!("branch {name} was not found locally or on any remote"))
+                            })?;
+                        (r.clone(), name)
+                    }
+                    many => {
+                        let names: Vec<String> = many.iter().map(|r| format!("{r}/{name}")).collect();
+                        return Err(Error::other(format!(
+                            "{name} exists on several remotes; choose one of {}",
+                            names.join(", ")
+                        )));
+                    }
+                }
+            }
+        };
+        if has(&format!("refs/heads/{branch}")) {
+            return run(&["worktree", "add", path, branch]);
+        }
+        let tracking = format!("{remote}/{branch}");
+        if !has(&format!("refs/remotes/{tracking}")) {
+            run(&["fetch", &remote, branch])?;
+            if !has(&format!("refs/remotes/{tracking}")) {
+                return Err(Error::other(format!("{tracking} was not found after fetching")));
+            }
+        }
+        run(&["worktree", "add", "--track", "-b", branch, path, &tracking])
+    }
+
     pub fn execute(&self, op: &Op) -> Result<String> {
         self.execute_with_progress(op, &mut |_| {})
     }
@@ -497,7 +563,7 @@ impl Repo {
                         }
                         run(&args)
                     }
-                    WorktreeKind::Existing { branch } => run(&["worktree", "add", &path, branch]),
+                    WorktreeKind::Existing { branch } => self.add_worktree_for_branch(cli, &path, branch),
                     WorktreeKind::Detached { commit } => run(&["worktree", "add", "--detach", &path, commit]),
                 }
             }
