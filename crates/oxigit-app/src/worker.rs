@@ -10,7 +10,8 @@ use oxigit_core::{CommandRecord, Op, Repo};
 
 use crate::highlight::{self, Highlighted, Span};
 use crate::views::sxs::{self, SplitRow};
-use oxigit_core::model::FileVersions;
+use oxigit_core::merge::Merge3;
+use oxigit_core::model::{ConflictVersions, FileVersions};
 use oxigit_core::textdiff::{self, SideBySide};
 
 #[derive(Debug, Clone)]
@@ -31,6 +32,10 @@ pub enum Request {
     LoadCompare {
         base: String,
         other: String,
+    },
+    /// Load the three versions of a conflicted file for the built-in merge tool.
+    LoadConflict {
+        path: String,
     },
     /// Load both versions of a file for the built-in diff tool.
     LoadFileVersions {
@@ -69,6 +74,43 @@ pub struct DiffData {
     pub highlight: Option<Highlighted>,
     /// Rows for side-by-side display.
     pub split: Vec<SplitRow>,
+}
+
+/// A conflicted file for the built-in merge tool.
+#[derive(Debug, Clone)]
+pub struct MergeToolData {
+    pub merge: Merge3,
+    pub ours_label: String,
+    pub theirs_label: String,
+    /// Display lines (without terminators) and their highlighting.
+    pub ours_lines: Vec<String>,
+    pub theirs_lines: Vec<String>,
+    pub ours_highlight: Option<Vec<Vec<Span>>>,
+    pub theirs_highlight: Option<Vec<Vec<Span>>>,
+}
+
+impl MergeToolData {
+    pub fn build(v: ConflictVersions, o: &Options) -> Result<MergeToolData, String> {
+        let (ours, theirs) = match (v.ours, v.theirs) {
+            (Some(o), Some(t)) => (o, t),
+            (None, _) => return Err(format!("{} was deleted on our side; use ours or theirs instead", v.path)),
+            (_, None) => return Err(format!("{} was deleted on their side; use ours or theirs instead", v.path)),
+        };
+        let lines = |t: &str| -> Vec<String> {
+            textdiff::split_lines(t).into_iter().map(|l| textdiff::display_line(l).to_string()).collect()
+        };
+        let (ours_lines, theirs_lines) = (lines(&ours), lines(&theirs));
+        let hl = |l: &[String]| if o.highlight { highlight::highlight_lines(&v.path, l, o.dark) } else { None };
+        Ok(MergeToolData {
+            ours_highlight: hl(&ours_lines),
+            theirs_highlight: hl(&theirs_lines),
+            merge: Merge3::new(v.base.unwrap_or_default(), ours, theirs),
+            ours_label: v.ours_label,
+            theirs_label: v.theirs_label,
+            ours_lines,
+            theirs_lines,
+        })
+    }
 }
 
 /// Both versions of a file, aligned for the built-in diff tool.
@@ -132,6 +174,7 @@ pub enum Response {
     Commit { info: Box<CommitInfo>, files: Vec<DiffData> },
     WorkingDiff { path: String, staged: bool, diff: Option<DiffData> },
     FileTool { target: DiffTarget, path: String, data: Result<Box<FileToolData>, String> },
+    MergeTool { path: String, data: Result<Box<MergeToolData>, String> },
     RebaseTodo { base: Option<String>, items: Vec<TodoItem> },
     Compare(Box<CompareData>),
     OpStarted(String),
@@ -253,6 +296,14 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     }))),
                     Err(e) => send(Response::Error(e.to_string())),
                 },
+                Request::LoadConflict { path } => {
+                    let data = repo
+                        .conflict_versions(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|v| MergeToolData::build(v, &opts))
+                        .map(Box::new);
+                    send(Response::MergeTool { path, data });
+                }
                 Request::LoadFileVersions { target, path, ignore_whitespace } => {
                     let data = repo
                         .file_versions(&target, &path)

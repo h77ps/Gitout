@@ -238,12 +238,20 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, tree: bool, actions: &mut Vec<Acti
                 ui.label(RichText::new("!").monospace().color(theme::WARNING).strong());
                 let r =
                     ui.add(egui::Button::selectable(selected, c.path.as_str()).truncate()).on_hover_text(c.describe());
+                let mergeable = c.ours && c.theirs;
                 if r.clicked() {
                     actions.push(Action::SelectChange { path: c.path.clone(), staged: false });
                 }
+                if r.double_clicked() && mergeable {
+                    actions.push(Action::MergeTool(c.path.clone()));
+                }
                 r.context_menu(|ui| {
-                    if ui.button("Open merge tool").clicked() {
+                    if mergeable && ui.button("Open in merge tool").clicked() {
                         actions.push(Action::MergeTool(c.path.clone()));
+                        ui.close();
+                    }
+                    if ui.button("Open in external merge tool").clicked() {
+                        actions.push(Action::ExternalMergeTool(c.path.clone()));
                         ui.close();
                     }
                     if ui.button("Copy path").clicked() {
@@ -256,6 +264,15 @@ fn file_lists(ui: &mut Ui, tab: &mut RepoTab, tree: bool, actions: &mut Vec<Acti
                 ui.add_space(18.0);
                 ui.weak(c.describe());
                 let resolve = |side| Action::Run(Op::ResolveConflict { path: c.path.clone(), side });
+                if c.ours
+                    && c.theirs
+                    && ui
+                        .add(theme::primary_button(ui, "Resolve…").small())
+                        .on_hover_text("Open in the merge tool (double-click the file)")
+                        .clicked()
+                {
+                    actions.push(Action::MergeTool(c.path.clone()));
+                }
                 if ui.small_button("Use ours").clicked() {
                     actions.push(resolve(ConflictSide::Ours));
                 }

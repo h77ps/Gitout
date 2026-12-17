@@ -8,10 +8,11 @@ use oxigit_core::model::{CommitInfo, DiffTarget, LogData, RepoSnapshot};
 use oxigit_core::{CommandRecord, Op, Repo};
 
 use crate::dialogs::Dialog;
+use crate::merge_state::MergeState;
 use crate::settings::Settings;
 use crate::views::rebase::RebaseEditor;
 use crate::watcher::RepoWatcher;
-use crate::worker::{CompareData, DiffData, FileToolData, Request, Response, Worker};
+use crate::worker::{CompareData, DiffData, FileToolData, MergeToolData, Request, Response, Worker};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -20,6 +21,8 @@ pub enum View {
     Compare,
     /// The built-in side-by-side diff tool.
     DiffTool,
+    /// The built-in three-way merge tool.
+    Merge,
 }
 
 /// Something a view asked for; processed after drawing.
@@ -50,8 +53,11 @@ pub enum Action {
     /// Load the diff tool's file again (after an option changed).
     ReloadDiffTool,
     CloseDiffTool,
-    /// Resolve a conflicted file in the external merge tool.
+    /// Resolve a conflicted file in the built-in merge tool.
     MergeTool(String),
+    CloseMergeTool,
+    /// Resolve a conflicted file in the external merge tool.
+    ExternalMergeTool(String),
     /// Close the comparison and return to history.
     CloseCompare,
     StartInteractiveRebase {
@@ -100,6 +106,53 @@ pub struct CommitDetail {
     pub info: CommitInfo,
     pub files: Vec<DiffData>,
     pub selected_file: usize,
+}
+
+/// A loaded conflict in the merge tool.
+pub struct MergeTool {
+    pub data: Box<MergeToolData>,
+    pub state: MergeState,
+    /// The chunk last navigated to.
+    pub current: Option<usize>,
+    /// A chunk to scroll to on the next frame.
+    pub scroll_to: Option<usize>,
+    /// Scroll offset of the result column, from the last frame.
+    pub offset: egui::Vec2,
+    /// A scroll offset to apply on the next frame (wheel over a side column).
+    pub set_offset: Option<egui::Vec2>,
+    /// Asking before closing with unsaved changes / saving with conflicts left.
+    pub confirm_close: bool,
+    pub confirm_resolve: bool,
+    /// Highlighting of the result, keyed by a hash of its text.
+    pub result_highlight: Option<(u64, Option<Vec<Vec<crate::highlight::Span>>>)>,
+}
+
+/// The conflicted file shown in [`View::Merge`].
+pub struct MergeToolState {
+    pub path: String,
+    /// `None` while loading.
+    pub tool: Option<Result<MergeTool, String>>,
+    pub back: View,
+}
+
+impl MergeToolState {
+    pub fn accept(&mut self, data: Result<Box<MergeToolData>, String>) {
+        self.tool = Some(data.map(|data| {
+            let state = MergeState::new(data.merge.clone());
+            let first = state.step(None, true, true).or_else(|| state.step(None, true, false));
+            MergeTool {
+                data,
+                state,
+                current: first,
+                scroll_to: first,
+                offset: egui::Vec2::ZERO,
+                set_offset: None,
+                confirm_close: false,
+                confirm_resolve: false,
+                result_highlight: None,
+            }
+        }));
+    }
 }
 
 /// The file shown in [`View::DiffTool`].
@@ -227,6 +280,7 @@ pub struct RepoTab {
     pub commit_detail: Option<CommitDetail>,
     pub compare: Option<CompareState>,
     pub diff_tool: Option<DiffToolState>,
+    pub merge_tool: Option<MergeToolState>,
     /// Commits marked with Ctrl/Shift+click in history (for cherry-picking several).
     pub picked: BTreeSet<String>,
     pub scroll_to_selected: bool,
@@ -279,6 +333,7 @@ impl RepoTab {
             commit_detail: None,
             compare: None,
             diff_tool: None,
+            merge_tool: None,
             picked: BTreeSet::new(),
             scroll_to_selected: false,
             history_filter: String::new(),
@@ -355,6 +410,11 @@ impl RepoTab {
                     });
                 }
             }
+            Response::MergeTool { path, data } => {
+                if let Some(m) = self.merge_tool.as_mut().filter(|m| m.path == path && m.tool.is_none()) {
+                    m.accept(data);
+                }
+            }
             Response::FileTool { target, path, data } => {
                 if let Some(d) = self.diff_tool.as_mut().filter(|d| d.target == target && d.path == path) {
                     d.accept(data);
@@ -383,6 +443,14 @@ impl RepoTab {
                 self.progress = None;
                 match result {
                     Ok(_) => {
+                        if let Op::SaveMergeResult { path, mark_resolved: true, .. } = &op
+                            && self.merge_tool.as_ref().is_some_and(|m| &m.path == path)
+                        {
+                            self.toasts.push(Toast::success(format!("Resolved {path}")));
+                            if let Some(m) = self.merge_tool.take() {
+                                self.view = m.back;
+                            }
+                        }
                         if matches!(op, Op::Commit { .. }) {
                             self.commit_msg.clear();
                             self.amend = false;
@@ -476,6 +544,20 @@ impl RepoTab {
                     });
                 }
                 Action::MergeTool(path) => {
+                    let back = match self.view {
+                        View::Merge => self.merge_tool.as_ref().map(|m| m.back).unwrap_or(View::Changes),
+                        v => v,
+                    };
+                    self.send(Request::LoadConflict { path: path.clone() });
+                    self.merge_tool = Some(MergeToolState { path, tool: None, back });
+                    self.view = View::Merge;
+                }
+                Action::CloseMergeTool => {
+                    if let Some(m) = self.merge_tool.take() {
+                        self.view = m.back;
+                    }
+                }
+                Action::ExternalMergeTool(path) => {
                     self.send(Request::Run(Op::MergeTool { path, tool: crate::settings::tool(&settings.merge_tool) }));
                 }
                 Action::Dialog(d) => self.dialog = Some(d),

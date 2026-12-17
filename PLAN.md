@@ -20,7 +20,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    scratch dir so your real settings and recent repos stay untouched.)
 2. **Click through the features added since the last pass**, all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor.
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially).
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0, v0.2.0 and v0.3.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
    `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
@@ -170,10 +170,18 @@ tab. External tools stay available from context menus.
   external diff tool" sits next to it. Shared renderer `views/sxs.rs`.
 - [x] Unified / Side-by-side toggle in the diff panes (saved in settings). Hunk stage/unstage/discard buttons work
   in both; single-line staging is unified only. Seen in screenshots; not yet clicked.
-- [ ] Merge tool state (accept / ignore per side, both, take all from one side, apply non-conflicting, free
-  editing with chunk remapping, undo/redo, navigation), unit-tested.
-- [ ] Merge tool view (three columns, gutter buttons, connectors, toolbar, shortcuts), opened from the
-  Conflicts list and the conflict banner.
+- [x] Merge tool state (`merge_state.rs`): result starts as the base; apply / ignore per side, both sides of a
+  conflict in the order applied, identical changes decided once, apply non-conflicting (one undo step), take
+  all from one side, reset, own undo/redo (typing grouped), free editing that remaps chunk ranges and marks
+  edited chunks, navigation. Unit tests include a 2,000-step randomised check that chunks always cover the result.
+- [x] Merge tool view (`views/merge.rs`, `View::Merge`): ours | editable result (syntax colours, line numbers) |
+  theirs, side columns scrolled to match the result, curved connectors and » / ✕ buttons in the gutters,
+  current change outlined. Toolbar: change/conflict counts, previous/next change and conflict (F7, Shift+F7,
+  Alt+F7, Alt+Shift+F7), apply non-conflicting, take all (ours / theirs / reset), undo/redo (Ctrl+Z, Ctrl+Shift+Z),
+  Save (Ctrl+S), Save and mark resolved (asks when anything is undecided; closes on success), external tool.
+  Asks before closing with unsaved changes. Opened by double-click or "Resolve…" in the Conflicts list, and from
+  the conflict banner; "Open in external merge tool" stays in the menu. Seen in screenshots (dark and light,
+  before and after applying); render and keyboard tests; not yet clicked or typed into by hand.
 - [ ] `oxigit --difftool` / `--mergetool` for use from git, and a Settings button that registers them.
 
 ## Verification
@@ -182,7 +190,7 @@ tab. External tools stay available from context menus.
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
   trip, tags, worktree add/remove/prune (including from a remote branch, fetched when missing), compare (ahead/behind, three-dot diff, unrelated histories), external diff/merge tools via fake tools in git config, push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
-- [x] **App unit tests** (70): theme, settings, editor launch, side-by-side rows, diff tool navigation, branch order, dialogs, file tree, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
+- [x] **App unit tests** (87): theme, settings, editor launch, side-by-side rows, diff tool navigation, merge state, merge view, branch order, dialogs, file tree, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
 - [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.

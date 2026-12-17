@@ -6,6 +6,7 @@ mod dialogs;
 mod editor;
 mod file_tree;
 mod highlight;
+mod merge_state;
 mod settings;
 mod tab;
 mod theme;

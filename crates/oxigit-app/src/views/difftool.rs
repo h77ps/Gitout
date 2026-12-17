@@ -12,8 +12,9 @@ pub fn show(ui: &mut Ui, state: &mut Option<DiffToolState>, actions: &mut Vec<Ac
         actions.push(Action::CloseDiffTool);
         return;
     };
-    let (next, prev) =
-        ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::F7), i.consume_key(Modifiers::SHIFT, Key::F7)));
+    // Shift first: a key without Shift also matches with Shift held
+    let prev = ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F7));
+    let next = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F7));
     if next {
         st.step(true);
     }
@@ -152,4 +153,57 @@ fn toolbar(ui: &mut Ui, st: &mut DiffToolState, actions: &mut Vec<Action>) {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tab::View;
+    use crate::worker::FileToolData;
+    use egui::{Pos2, Rect, vec2};
+    use oxigit_core::model::{DiffTarget, FileVersions};
+
+    fn frame(ctx: &egui::Context, st: &mut Option<DiffToolState>, events: Vec<egui::Event>) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| show(ui, st, &mut actions));
+        out.textures_delta.clear();
+        actions
+    }
+
+    fn f7(modifiers: Modifiers) -> egui::Event {
+        egui::Event::Key { key: Key::F7, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    #[test]
+    fn f7_and_shift_f7_step_through_changes() {
+        let ctx = egui::Context::default();
+        let mut st = DiffToolState::new(DiffTarget::Unstaged, "f.txt".into(), View::Changes);
+        assert!(
+            frame(&ctx, &mut Some(DiffToolState::new(DiffTarget::Unstaged, "f".into(), View::Changes)), vec![])
+                .is_empty()
+        );
+        let v = FileVersions {
+            path: "f.txt".into(),
+            old: Some("a\nb\nc\nd\n".into()),
+            new: Some("A\nb\nC\nd\n".into()),
+            old_label: "old".into(),
+            new_label: "new".into(),
+        };
+        st.accept(Ok(Box::new(FileToolData::build(v, false, &Default::default()))));
+        let mut st = Some(st);
+        frame(&ctx, &mut st, vec![]);
+        assert_eq!(st.as_ref().unwrap().current, Some(0));
+        frame(&ctx, &mut st, vec![f7(Modifiers::NONE)]);
+        assert_eq!(st.as_ref().unwrap().current, Some(1));
+        frame(&ctx, &mut st, vec![f7(Modifiers::SHIFT)]);
+        assert_eq!(st.as_ref().unwrap().current, Some(0), "Shift+F7 goes back");
+        let mut err = Some(DiffToolState::new(DiffTarget::Unstaged, "f".into(), View::Changes));
+        err.as_mut().unwrap().accept(Err("binary".into()));
+        assert!(frame(&ctx, &mut err, vec![]).is_empty());
+    }
 }
