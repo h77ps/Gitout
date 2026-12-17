@@ -8,18 +8,18 @@
 
 ## Next up / in progress
 
-1. **Push to a remote and get CI green on all three OSes.** There is no git remote yet, so the
-   ubuntu/windows/macos matrix in `.github/workflows/ci.yml` has never run. fmt, clippy `-D warnings` and tests
-   pass locally on Linux.
-2. **Manual end-to-end pass** (see Verification): `cargo run -p oxigit` on a real repo. This has not been done
+Development is local only: no remote, no CI pipeline. Before every commit, run the local gates:
+`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+
+1. **Manual end-to-end pass** (see Verification): `cargo run -p oxigit` on a real repo. This has not been done
    since the app first compiled.
-3. **Close the feature gaps below**, roughly in this order:
+2. **Close the feature gaps below**, roughly in this order:
    - Compare branch/commit with HEAD (in the branch context menu)
    - Cherry-pick a range or multi-selection (core `Op::CherryPick` already takes a `Vec`; the history view sends one commit)
    - Drag to reorder in the interactive rebase editor (it has up/down buttons now)
    - External diff/merge tool settings (merge tool currently relies on git's `merge.tool` config)
    - Error details dialog (errors only show as toasts, kept for 12s)
-4. **Packaging:** release builds per OS (cargo-dist or CI artifacts).
+3. **Packaging (later):** release builds per OS (cargo-dist or CI artifacts).
 
 ## Context
 The goal is a native desktop Git client for Windows, Linux and macOS. It should cover a developer's everyday
@@ -81,7 +81,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] eframe window, open-repo dialog, tabs
 - [x] Settings persistence (open tabs, recent repos, theme, zoom, diff context…)
 - [x] Git presence/version check at startup
-- [x] GitHub Actions CI matrix (ubuntu/windows/macos: fmt, clippy `-D warnings`, test). The workflow exists but has **never run** because there is no remote.
+- [x] Local quality gates: fmt, clippy `-D warnings`, tests. (`.github/workflows/ci.yml` exists but is unused; development is local only.)
 
 ### Phase 2: Read views
 - [x] Status (staged/unstaged/untracked/conflicted)
@@ -141,4 +141,4 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [ ] **Manual end-to-end** with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.
-- [ ] **CI green** on the 3-OS matrix (needs a remote).
+- [x] **Local gates** (fmt, clippy `-D warnings`, tests) pass on Linux.
