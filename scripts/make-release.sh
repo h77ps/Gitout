@@ -38,6 +38,9 @@ done
 
 fail() {
     echo "error: $*" >&2
+    if [ -n "${bumped:-}" ]; then
+        echo "Release stopped: nothing was committed or tagged. Undo the version bump with: git checkout -- ." >&2
+    fi
     exit 1
 }
 
@@ -77,6 +80,7 @@ trap 'echo; echo "Release stopped: nothing was committed or tagged. Undo the ver
 # --- bump the version: workspace, core crate, the app's dependency on core, the lock file ---
 step() { echo; echo "== $* =="; }
 step "Version $next"
+bumped=1
 sed -i "0,/^version = \"$current\"/s//version = \"$next\"/" Cargo.toml
 sed -i "0,/^version = \"$current\"/s//version = \"$next\"/" crates/oxigit-core/Cargo.toml
 sed -i "s/^oxigit-core = { version = \"$current\"/oxigit-core = { version = \"$next\"/" crates/oxigit-app/Cargo.toml
@@ -102,10 +106,11 @@ scripts/release.sh
 archives=(dist/oxigit-"$next"-*)
 [ -e "${archives[0]}" ] || fail "no archives for $next in dist/"
 (cd dist && sha256sum --check --ignore-missing --quiet SHA256SUMS.txt) || fail "checksums in dist/SHA256SUMS.txt do not match"
+# (list first, then search: piping into grep -q can end the listing early, which pipefail counts as a failure)
 for a in "${archives[@]}"; do
     case $a in
-        *.tar.gz) tar -tzf "$a" | grep -q '/oxigit$' || fail "$a has no oxigit binary" ;;
-        *.zip) unzip -l "$a" | grep -q '/oxigit.exe$' || fail "$a has no oxigit.exe" ;;
+        *.tar.gz) listing=$(tar -tzf "$a") && grep -q '/oxigit$' <<<"$listing" || fail "$a has no oxigit binary" ;;
+        *.zip) listing=$(unzip -Z1 "$a") && grep -q '/oxigit.exe$' <<<"$listing" || fail "$a has no oxigit.exe" ;;
     esac
 done
 
