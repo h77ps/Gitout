@@ -20,7 +20,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    scratch dir so your real settings and recent repos stay untouched.)
 2. **Click through the features added since the last pass**, all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch.
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor.
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0, v0.2.0 and v0.3.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
    `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
@@ -131,6 +131,8 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Sidebar branches: current branch on top, then favorites (star via right-click; saved in settings per repository, keyed by the main worktree so all worktrees share them), then the rest. Seen rendering; the favorite menu not yet clicked.
 - [x] Add worktree, existing branch: an editable field with a local/remote dropdown. A pasted `remote/branch`, or a name that exists only on a remote, is fetched if needed and checked out as a local tracking branch (core integration test).
 - [x] Repository tabs show only the repo name; the branch is in the toolbar and the tab tooltip.
+- [x] Open in editor: toolbar button next to Commands, Repository menu item and Ctrl+Shift+E open the tab's folder with the command from Settings → Editor / IDE (default `code`; on macOS `open -a "Visual Studio Code"`). `{path}` places the folder, otherwise it is appended; Windows runs it through `cmd /C` so `code.cmd` works. The button is named after the editor (VS Code, Zed, IntelliJ IDEA…). Launch unit-tested with a stand-in command; not tried with a real editor.
+- [x] Toolbar fits narrow windows: the branch is laid out first on the right (truncated when long), buttons drop their labels when they would not fit, and anything left over is clipped instead of overlapping. Checked in screenshots at 1280, 1000 and 800 px.
 
 ### Phase 5: Polish and packaging
 - [x] Keyboard shortcuts: open (Cmd/Ctrl+O), close tab (W), refresh (F5, R), Changes/History views (1/2), next tab (Ctrl+Tab), commit (Cmd/Ctrl+Enter)
@@ -157,7 +159,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
   trip, tags, worktree add/remove/prune (including from a remote branch, fetched when missing), compare (ahead/behind, three-dot diff, unrelated histories), external diff/merge tools via fake tools in git config, push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
-- [x] **App unit tests** (61): theme, settings, branch order, dialogs, file tree, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
+- [x] **App unit tests** (65): theme, settings, editor launch, branch order, dialogs, file tree, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
 - [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.

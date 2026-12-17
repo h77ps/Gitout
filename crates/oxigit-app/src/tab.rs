@@ -55,6 +55,8 @@ pub enum Action {
     ScrollToSelected,
     /// Open a path (e.g. a worktree) in a new tab.
     OpenRepo(PathBuf),
+    /// Open the working folder in the configured editor.
+    OpenInEditor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,7 +410,25 @@ impl RepoTab {
                 }
                 Action::ScrollToSelected => self.scroll_to_selected = true,
                 Action::OpenRepo(p) => self.open_requests.push(p),
+                Action::OpenInEditor => self.open_in_editor(&settings.editor),
             }
+        }
+    }
+
+    /// Opens this tab's working folder in the editor `setting` names (or the default).
+    pub fn open_in_editor(&mut self, setting: &str) {
+        let cmd = crate::editor::command(setting);
+        let dir = self.snapshot.as_ref().map(|s| s.workdir.clone()).unwrap_or_else(|| self.path.clone());
+        match crate::editor::launch(cmd, &dir) {
+            Ok(()) => self.toasts.push(Toast::info(format!("Opening in {}", crate::editor::display_name(cmd)))),
+            Err(e) => self.toasts.push(Toast {
+                kind: ToastKind::Error,
+                text: format!("Could not open the editor: {e}"),
+                details: Some(format!(
+                    "Command: {cmd}\n{e}\n\nSet the editor command in View → Settings. Use a full path if the \
+                     program is not on PATH, and {{path}} to choose where the folder goes."
+                )),
+            }),
         }
     }
 

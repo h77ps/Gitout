@@ -145,6 +145,8 @@ impl OxigitApp {
         let to_changes = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num1)));
         let to_history = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num2)));
         let next_tab = ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
+        let open_editor = ctx
+            .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::E)));
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Backtick))) {
             self.settings.show_command_log = !self.settings.show_command_log;
         }
@@ -160,6 +162,9 @@ impl OxigitApp {
             }
             if to_history {
                 tab.view = View::History;
+            }
+            if open_editor {
+                tab.open_in_editor(&self.settings.editor);
             }
         }
     }
@@ -192,6 +197,16 @@ impl OxigitApp {
                     }
                 });
                 ui.separator();
+                let editor = crate::editor::display_name(crate::editor::command(&self.settings.editor));
+                if ui
+                    .add_enabled(!self.tabs.is_empty(), egui::Button::new(format!("Open in {editor}  (Ctrl+Shift+E)")))
+                    .clicked()
+                {
+                    ui.close();
+                    if let Some(tab) = self.tabs.get_mut(self.active) {
+                        tab.open_in_editor(&self.settings.editor);
+                    }
+                }
                 if ui.add_enabled(!self.tabs.is_empty(), egui::Button::new("Close tab  (Ctrl+W)")).clicked() {
                     ui.close();
                     self.close_tab(self.active);
@@ -476,6 +491,17 @@ impl OxigitApp {
                 )
                 .on_hover_text(
                     "A git difftool name, e.g. meld, kdiff3, vscode, bc. Leave empty to use git's diff.tool.",
+                );
+                ui.end_row();
+                ui.label("Editor / IDE");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.editor)
+                        .hint_text(crate::editor::DEFAULT)
+                        .desired_width(200.0),
+                )
+                .on_hover_text(
+                    "Command that opens a folder, e.g. code, zed, idea, subl, or a full path. The folder is \
+                     added at the end, or where you write {path}. Leave empty for VS Code.",
                 );
                 ui.end_row();
                 ui.label("Merge tool");

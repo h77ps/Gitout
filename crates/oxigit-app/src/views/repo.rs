@@ -46,93 +46,10 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings) -> Vec<Acti
 }
 
 fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
+    let snap = tab.snapshot.as_ref();
+    let current = snap.and_then(|s| s.branches.iter().find(|b| b.is_head));
     ui.horizontal(|ui| {
-        let snap = tab.snapshot.as_ref();
-        let has_remote = snap.is_some_and(|s| !s.remotes.is_empty());
-        if ui.add(theme::tool_button(icon::ARROW_CLOCKWISE, "")).on_hover_text("Refresh (F5)").clicked() {
-            actions.push(Action::Refresh);
-        }
-        ui.separator();
-        if ui
-            .add_enabled(has_remote, theme::tool_button(icon::CLOUD_ARROW_DOWN, "Fetch"))
-            .on_hover_text("Fetch all remotes")
-            .clicked()
-        {
-            actions.push(Action::Run(Op::Fetch { remote: None, prune: settings.fetch_prune }));
-        }
-        let pull = ui
-            .add_enabled(has_remote, theme::tool_button(icon::ARROW_LINE_DOWN, "Pull"))
-            .on_hover_text("Pull (right-click for options)");
-        if pull.clicked() {
-            actions.push(Action::Run(Op::Pull { rebase: settings.pull_rebase }));
-        }
-        pull.context_menu(|ui| {
-            if ui.button("Pull (merge)").clicked() {
-                actions.push(Action::Run(Op::Pull { rebase: false }));
-                ui.close();
-            }
-            if ui.button("Pull (rebase)").clicked() {
-                actions.push(Action::Run(Op::Pull { rebase: true }));
-                ui.close();
-            }
-        });
-        let current = snap.and_then(|s| s.branches.iter().find(|b| b.is_head));
-        if ui.add_enabled(has_remote && current.is_some(), theme::tool_button(icon::ARROW_LINE_UP, "Push")).clicked()
-            && let (Some(b), Some(s)) = (current, snap)
-        {
-            let (remote, branch) = sidebar::upstream_parts(b, s);
-            actions.push(Action::Dialog(Dialog::Push {
-                remote,
-                branch,
-                set_upstream: b.upstream.is_none(),
-                force_with_lease: false,
-            }));
-        }
-        ui.separator();
-        if ui.add(theme::tool_button(icon::GIT_BRANCH, "Branch")).on_hover_text("Create branch from HEAD").clicked() {
-            actions.push(Action::Dialog(Dialog::CreateBranch {
-                start: None,
-                start_label: "HEAD".into(),
-                name: String::new(),
-                checkout: true,
-            }));
-        }
-        let dirty = snap.is_some_and(|s| !s.status.is_clean());
-        if ui.add_enabled(dirty, theme::tool_button(icon::ARCHIVE, "Stash")).clicked() {
-            actions.push(Action::Dialog(Dialog::Stash {
-                message: String::new(),
-                include_untracked: true,
-                keep_index: false,
-            }));
-        }
-        let has_stash = snap.is_some_and(|s| !s.stashes.is_empty());
-        if ui
-            .add_enabled(has_stash, theme::tool_button(icon::BOX_ARROW_UP, "Pop"))
-            .on_hover_text("Pop the latest stash")
-            .clicked()
-        {
-            actions.push(Action::Run(Op::StashPop { index: 0 }));
-        }
-        if ui.add(theme::tool_button(icon::TREE_STRUCTURE, "Worktree")).on_hover_text("Add a worktree").clicked() {
-            let p = tab
-                .path
-                .parent()
-                .map(|p| p.join(format!("{}-wt", tab.name)).to_string_lossy().into_owned())
-                .unwrap_or_default();
-            actions.push(Action::Dialog(Dialog::AddWorktree {
-                path: p,
-                mode: WorktreeMode::NewBranch,
-                branch: String::new(),
-                start: String::new(),
-            }));
-        }
-        ui.separator();
-        let commands = theme::tool_button(icon::TERMINAL_WINDOW, "Commands")
-            .selected(settings.show_command_log)
-            .frame_when_inactive(settings.show_command_log);
-        if ui.add(commands).on_hover_text("Show the git commands Oxigit runs (Ctrl+`)").clicked() {
-            settings.show_command_log = !settings.show_command_log;
-        }
+        // The branch goes on the right first, so the buttons only get the space left over.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(s) = snap {
                 let head = match (&s.head.branch, s.head.detached) {
@@ -148,18 +65,152 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &mut Settings, actions: &mut Ve
                         ui.label(RichText::new(format!("{} {}", icon::ARROW_UP, b.ahead)).color(theme::SUCCESS));
                     }
                 }
-                ui.label(RichText::new(format!("{}  {head}", icon::GIT_BRANCH)).family(theme::semibold()));
+                let max = (ui.available_width() * 0.4).max(60.0);
+                ui.scope(|ui| {
+                    ui.set_max_width(max);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("{}  {head}", icon::GIT_BRANCH)).family(theme::semibold()),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&head);
+                });
+                ui.add_space(8.0);
             }
-            if let Some(busy) = &tab.busy {
-                ui.spinner();
-                let text = match &tab.progress {
-                    Some(p) => format!("{busy}: {p}"),
-                    None => format!("{busy}…"),
-                };
-                ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
-            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // Show labels only when they fit, judged by the width they took last time.
+                let editor = crate::editor::command(&settings.editor);
+                let full_id = egui::Id::unique(("toolbar_full_width", crate::editor::display_name(editor)));
+                let full: Option<f32> = ui.data(|d| d.get_temp(full_id));
+                let compact = full.is_some_and(|w| w > ui.available_width());
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                let left = ui.min_rect().left();
+                toolbar_buttons(ui, tab, snap, current, compact, settings, actions);
+                if !compact {
+                    let w = ui.min_rect().right() - left;
+                    ui.data_mut(|d| d.insert_temp(full_id, w));
+                }
+                if let Some(busy) = &tab.busy {
+                    ui.spinner();
+                    let text = match &tab.progress {
+                        Some(p) => format!("{busy}: {p}"),
+                        None => format!("{busy}…"),
+                    };
+                    ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
+                }
+            });
         });
     });
+}
+
+/// A toolbar button; icon-only when `compact` (each one has a tooltip naming it).
+fn tb<'a>(compact: bool, glyph: &str, label: &str) -> egui::Button<'a> {
+    theme::tool_button(glyph, if compact { "" } else { label })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn toolbar_buttons(
+    ui: &mut Ui,
+    tab: &RepoTab,
+    snap: Option<&oxigit_core::model::RepoSnapshot>,
+    current: Option<&oxigit_core::model::BranchInfo>,
+    compact: bool,
+    settings: &mut Settings,
+    actions: &mut Vec<Action>,
+) {
+    let has_remote = snap.is_some_and(|s| !s.remotes.is_empty());
+    if ui.add(theme::tool_button(icon::ARROW_CLOCKWISE, "")).on_hover_text("Refresh (F5)").clicked() {
+        actions.push(Action::Refresh);
+    }
+    ui.separator();
+    if ui
+        .add_enabled(has_remote, tb(compact, icon::CLOUD_ARROW_DOWN, "Fetch"))
+        .on_hover_text("Fetch all remotes")
+        .clicked()
+    {
+        actions.push(Action::Run(Op::Fetch { remote: None, prune: settings.fetch_prune }));
+    }
+    let pull = ui
+        .add_enabled(has_remote, tb(compact, icon::ARROW_LINE_DOWN, "Pull"))
+        .on_hover_text("Pull (right-click for options)");
+    if pull.clicked() {
+        actions.push(Action::Run(Op::Pull { rebase: settings.pull_rebase }));
+    }
+    pull.context_menu(|ui| {
+        if ui.button("Pull (merge)").clicked() {
+            actions.push(Action::Run(Op::Pull { rebase: false }));
+            ui.close();
+        }
+        if ui.button("Pull (rebase)").clicked() {
+            actions.push(Action::Run(Op::Pull { rebase: true }));
+            ui.close();
+        }
+    });
+    if ui
+        .add_enabled(has_remote && current.is_some(), tb(compact, icon::ARROW_LINE_UP, "Push"))
+        .on_hover_text("Push the current branch")
+        .clicked()
+        && let (Some(b), Some(s)) = (current, snap)
+    {
+        let (remote, branch) = sidebar::upstream_parts(b, s);
+        actions.push(Action::Dialog(Dialog::Push {
+            remote,
+            branch,
+            set_upstream: b.upstream.is_none(),
+            force_with_lease: false,
+        }));
+    }
+    ui.separator();
+    if ui.add(tb(compact, icon::GIT_BRANCH, "Branch")).on_hover_text("Create branch from HEAD").clicked() {
+        actions.push(Action::Dialog(Dialog::CreateBranch {
+            start: None,
+            start_label: "HEAD".into(),
+            name: String::new(),
+            checkout: true,
+        }));
+    }
+    let dirty = snap.is_some_and(|s| !s.status.is_clean());
+    if ui.add_enabled(dirty, tb(compact, icon::ARCHIVE, "Stash")).on_hover_text("Stash changes").clicked() {
+        actions.push(Action::Dialog(Dialog::Stash {
+            message: String::new(),
+            include_untracked: true,
+            keep_index: false,
+        }));
+    }
+    let has_stash = snap.is_some_and(|s| !s.stashes.is_empty());
+    if ui.add_enabled(has_stash, tb(compact, icon::BOX_ARROW_UP, "Pop")).on_hover_text("Pop the latest stash").clicked()
+    {
+        actions.push(Action::Run(Op::StashPop { index: 0 }));
+    }
+    if ui.add(tb(compact, icon::TREE_STRUCTURE, "Worktree")).on_hover_text("Add a worktree").clicked() {
+        let p = tab
+            .path
+            .parent()
+            .map(|p| p.join(format!("{}-wt", tab.name)).to_string_lossy().into_owned())
+            .unwrap_or_default();
+        actions.push(Action::Dialog(Dialog::AddWorktree {
+            path: p,
+            mode: WorktreeMode::NewBranch,
+            branch: String::new(),
+            start: String::new(),
+        }));
+    }
+    ui.separator();
+    let commands = tb(compact, icon::TERMINAL_WINDOW, "Commands")
+        .selected(settings.show_command_log)
+        .frame_when_inactive(settings.show_command_log);
+    if ui.add(commands).on_hover_text("Show the git commands Oxigit runs (Ctrl+`)").clicked() {
+        settings.show_command_log = !settings.show_command_log;
+    }
+    let editor = crate::editor::command(&settings.editor);
+    if ui
+        .add(tb(compact, icon::CODE, crate::editor::display_name(editor)))
+        .on_hover_text(format!("Open this folder in your editor (Ctrl+Shift+E)\n{editor}"))
+        .clicked()
+    {
+        actions.push(Action::OpenInEditor);
+    }
 }
 
 fn state_banner(ui: &mut Ui, tab: &RepoTab, actions: &mut Vec<Action>) {
