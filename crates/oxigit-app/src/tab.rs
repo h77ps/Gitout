@@ -468,7 +468,10 @@ impl RepoTab {
                             self.toasts.push(Toast::success(format!("{} — done", op.label())));
                         }
                     }
-                    Err(e) => self.toasts.push(op_failed_toast(&op.label(), &e)),
+                    Err(e) => match force_push_offer(&op, &e) {
+                        Some(d) if self.dialog.is_none() => self.dialog = Some(d),
+                        _ => self.toasts.push(op_failed_toast(&op.label(), &e)),
+                    },
                 }
             }
             Response::Command(rec) => {
@@ -654,6 +657,33 @@ impl RepoTab {
 /// Removes git's noisy prefixes from error text for display.
 /// Error toast for a failed operation: a cleaned-up summary, with git's
 /// complete output kept for the details window.
+/// After a push is rejected because the branches diverged (as after a rebase or amend), offers to
+/// push again with `--force-with-lease`. Not when the remote has commits that were never fetched:
+/// those are someone else's work, and the lease would refuse anyway.
+pub fn force_push_offer(op: &Op, err: &str) -> Option<Dialog> {
+    let Op::Push { remote, branch, set_upstream, force_with_lease: false } = op else { return None };
+    let rejected = err.lines().any(|l| l.contains("[rejected]") && l.contains("(non-fast-forward)"));
+    if !rejected {
+        return None;
+    }
+    Some(Dialog::Confirm {
+        title: "Push rejected".into(),
+        message: format!(
+            "{remote}/{branch} has commits that {branch} no longer has, as happens after a rebase or amend.\n\n\
+             Force push with lease replaces them with your branch. It is refused if someone pushed to \
+             {remote}/{branch} since your last fetch, so no work you have not seen is lost.\n\n\
+             If those commits should be kept, cancel and pull instead."
+        ),
+        op: Op::Push {
+            remote: remote.clone(),
+            branch: branch.clone(),
+            set_upstream: *set_upstream,
+            force_with_lease: true,
+        },
+        danger: true,
+    })
+}
+
 pub fn op_failed_toast(label: &str, err: &str) -> Toast {
     Toast {
         kind: ToastKind::Error,
@@ -674,6 +704,30 @@ pub fn clean_error(e: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_diverged_push_offers_force_with_lease_and_others_do_not() {
+        let push = |force| Op::Push {
+            remote: "origin".into(),
+            branch: "main".into(),
+            set_upstream: false,
+            force_with_lease: force,
+        };
+        let err = |why: &str| {
+            format!(
+                "git push failed: To /x/remote.git\n ! [rejected]        main -> main ({why})\nerror: failed to push some refs to '/x'\n"
+            )
+        };
+        match force_push_offer(&push(false), &err("non-fast-forward")) {
+            Some(Dialog::Confirm { op, danger: true, .. }) => assert_eq!(op, push(true)),
+            other => panic!("{other:?}"),
+        }
+        assert!(force_push_offer(&push(false), &err("fetch first")).is_none(), "unseen commits: pull instead");
+        assert!(force_push_offer(&push(true), &err("stale info")).is_none());
+        assert!(force_push_offer(&push(true), &err("non-fast-forward")).is_none(), "already forced");
+        assert!(force_push_offer(&push(false), "could not read Username").is_none());
+        assert!(force_push_offer(&Op::Fetch { remote: None, prune: false }, &err("non-fast-forward")).is_none());
+    }
 
     fn tool_with(old: &str, new: &str) -> DiffToolState {
         let v = oxigit_core::model::FileVersions {

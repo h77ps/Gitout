@@ -167,6 +167,7 @@ impl Dialog {
 
     fn primary_label(&self) -> &'static str {
         match self {
+            Dialog::Confirm { op: Op::Push { force_with_lease: true, .. }, .. } => "Force push",
             Dialog::Confirm { .. } => "Confirm",
             Dialog::CreateBranch { .. } => "Create",
             Dialog::RenameBranch { .. } | Dialog::RenameRemote { .. } => "Rename",
