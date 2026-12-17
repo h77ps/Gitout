@@ -175,6 +175,8 @@ pub struct DiffToolState {
     /// First visible row, from the last frame.
     pub top_row: usize,
     pub h_offset: f32,
+    /// Wrap long lines instead of scrolling sideways.
+    pub wrap: bool,
     /// The view to return to on close.
     pub back: View,
     /// Offer the external diff tool (not when Oxigit is itself git's diff tool).
@@ -192,6 +194,7 @@ impl DiffToolState {
             scroll_to: None,
             top_row: 0,
             h_offset: 0.0,
+            wrap: false,
             back,
             external: true,
         }
@@ -533,7 +536,8 @@ impl RepoTab {
                     } else {
                         self.view
                     };
-                    let state = DiffToolState::new(target, path, back);
+                    let mut state = DiffToolState::new(target, path, back);
+                    state.wrap = settings.diff_wrap;
                     self.send(state.request());
                     self.diff_tool = Some(state);
                     self.view = View::DiffTool;

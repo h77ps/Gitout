@@ -20,7 +20,7 @@ Development is local only: no remote, no CI pipeline. Before every commit, run t
    scratch dir so your real settings and recent repos stay untouched.)
 2. **Click through the features added since the last pass**, all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule.
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs.
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0 to v0.6.0 done on 2026-12-17): bump `version` in the root `Cargo.toml`, run
    `scripts/release.sh` (Linux + Windows into `dist/`, plus `SHA256SUMS.txt`), and `scripts/release-macos.sh` on
@@ -133,6 +133,11 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Repository tabs show only the repo name; the branch is in the toolbar and the tab tooltip.
 - [x] Open in editor: toolbar button next to Commands, Repository menu item and Ctrl+Shift+E open the tab's folder with the command from Settings → Editor / IDE (default `code`; on macOS `open -a "Visual Studio Code"`). `{path}` places the folder, otherwise it is appended; Windows runs it through `cmd /C` so `code.cmd` works. The button is named after the editor (VS Code, Zed, IntelliJ IDEA…). Launch unit-tested with a stand-in command, and seen opening VS Code on Linux from the running app (2026-12-17); the button itself not yet clicked.
 - [x] Toolbar fits narrow windows: the branch is laid out first on the right (truncated when long), buttons drop their labels when they would not fit, and anything left over is clipped instead of overlapping. Checked in screenshots at 1280, 1000 and 800 px.
+- [x] Long lines in diffs: unified diff rows are as wide as the longest line, so the pane scrolls sideways;
+  side by side (panes and diff tool) gets a horizontal scrollbar besides Shift+wheel. A wrap toggle (pane header
+  icon, saved in settings; "Wrap lines" in the diff tool) wraps long lines instead; rows of differing heights
+  are virtualised (`sxs::variable_rows`), and wrapping is exact for the monospace font (unit test against egui's
+  layout). Seen in screenshots, all four combinations; scrolling and the toggle not yet used by hand.
 - [x] Force push: the Push dialog chooses No / With lease (`--force-with-lease`) / Force (`--force`). When git
   rejects a push, a "Push rejected" dialog offers the force that would get through: with lease for
   "non-fast-forward" (branch rewritten by a rebase or amend), plain force for "fetch first" (unseen commits on

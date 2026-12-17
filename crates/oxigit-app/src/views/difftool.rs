@@ -42,7 +42,7 @@ pub fn show(ui: &mut Ui, state: &mut Option<DiffToolState>, actions: &mut Vec<Ac
         }
         Some(Ok(_)) => {}
     };
-    let DiffToolState { data, current, scroll_to, top_row, h_offset, path, ignore_whitespace, .. } = st;
+    let DiffToolState { data, current, scroll_to, top_row, h_offset, path, ignore_whitespace, wrap, .. } = st;
     let Some(Ok(d)) = data else { return };
 
     // column headers
@@ -78,6 +78,7 @@ pub fn show(ui: &mut Ui, state: &mut Option<DiffToolState>, actions: &mut Vec<Ac
         max_lineno,
         d.max_chars,
         scroll_to,
+        *wrap,
         h_offset,
         |i| {
             let r = &d.rows.rows[i];
@@ -143,6 +144,7 @@ fn toolbar(ui: &mut Ui, st: &mut DiffToolState, actions: &mut Vec<Action>) {
             st.current = None;
             actions.push(Action::ReloadDiffTool);
         }
+        ui.checkbox(&mut st.wrap, "Wrap lines");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if st.external
                 && ui

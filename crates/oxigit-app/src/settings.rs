@@ -29,6 +29,8 @@ pub struct Settings {
     pub changes_tree: bool,
     /// Show diff panes side by side instead of unified.
     pub diff_side_by_side: bool,
+    /// Wrap long lines in diffs instead of scrolling sideways.
+    pub diff_wrap: bool,
     /// Command that opens a repository in an editor or IDE; empty uses `editor::DEFAULT`.
     pub editor: String,
     /// Favorite branches, keyed by the repository's main worktree path.
@@ -58,6 +60,7 @@ impl Default for Settings {
             merge_tool: String::new(),
             changes_tree: false,
             diff_side_by_side: false,
+            diff_wrap: false,
             editor: String::new(),
             favorite_branches: BTreeMap::new(),
         }

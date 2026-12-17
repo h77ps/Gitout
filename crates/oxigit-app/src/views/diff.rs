@@ -74,6 +74,7 @@ pub fn show(
         ui.label(RichText::new(format!("-{r}")).color(colors.removed_fg));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             layout_toggle(ui, &mut settings.diff_side_by_side, selection);
+            wrap_toggle(ui, &mut settings.diff_wrap);
             ui.separator();
             let path = vec![diff.path.clone()];
             match mode {
@@ -145,118 +146,130 @@ pub fn show(
     }
 
     if split {
-        show_split(ui, data, mode, partial, actions);
+        show_split(ui, data, mode, partial, settings.diff_wrap, actions);
         return;
     }
     let rows = diff_rows(diff);
     let font = FontId::monospace(12.5);
-    let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 4.0;
+    let line_h = ui.fonts_mut(|f| f.row_height(&font));
+    let row_h = line_h + 4.0;
     let max_lineno =
         diff.hunks.iter().flat_map(|h| &h.lines).filter_map(|l| l.new_lineno.max(l.old_lineno)).max().unwrap_or(0);
     let digits = max_lineno.to_string().len().max(3);
     let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
     let num_w = char_w * digits as f32 + 8.0;
     let text_color = ui.visuals().text_color();
-
-    egui::ScrollArea::both().auto_shrink([false, false]).id_salt(("diff", &diff.path)).show_rows(
-        ui,
-        row_h,
-        rows.len(),
-        |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for row in &rows[range] {
-                match *row {
-                    DiffRow::Hunk(h) => {
-                        let hunk = &diff.hunks[h];
-                        let (rect, _) =
-                            ui.allocate_exact_size(vec2(ui.available_width().max(600.0), row_h), Sense::hover());
-                        ui.painter().rect_filled(rect, 0.0, colors.hunk_bg);
-                        let mut child = ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(rect.shrink2(vec2(6.0, 1.0)))
-                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                        );
-                        child.label(RichText::new(&hunk.header).font(font.clone()).color(colors.lineno));
-                        if partial {
-                            child.add_space(16.0);
-                            hunk_buttons(&mut child, diff, h, mode, row_h, actions);
-                        }
-                    }
-                    DiffRow::Line(h, l) => {
-                        let line = &diff.hunks[h].lines[l];
-                        let selectable = partial && line.kind != LineKind::Context;
-                        let selected = selection.contains(&(h, l));
-                        let width = ui.available_width().max(600.0);
-                        let (rect, resp) = ui.allocate_exact_size(
-                            vec2(width, row_h),
-                            if selectable { Sense::click() } else { Sense::hover() },
-                        );
-                        let bg = match (selected, line.kind) {
-                            (true, _) => colors.selected_bg,
-                            (_, LineKind::Added) => colors.added_bg,
-                            (_, LineKind::Removed) => colors.removed_bg,
-                            _ => Color32::TRANSPARENT,
-                        };
-                        if bg != Color32::TRANSPARENT {
-                            ui.painter().rect_filled(rect, 0.0, bg);
-                        }
-                        if selectable && resp.hovered() {
-                            ui.painter().rect_stroke(rect, 0.0, (1.0, colors.selected_bg), egui::StrokeKind::Inside);
-                        }
-                        let num = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
-                        let y = rect.center().y;
-                        let p = ui.painter();
-                        p.text(
-                            egui::pos2(rect.left() + num_w - 4.0, y),
-                            egui::Align2::RIGHT_CENTER,
-                            num(line.old_lineno),
-                            font.clone(),
-                            colors.lineno,
-                        );
-                        p.text(
-                            egui::pos2(rect.left() + 2.0 * num_w - 4.0, y),
-                            egui::Align2::RIGHT_CENTER,
-                            num(line.new_lineno),
-                            font.clone(),
-                            colors.lineno,
-                        );
-                        let (sign, sign_color) = match line.kind {
-                            LineKind::Added => ("+", colors.added_fg),
-                            LineKind::Removed => ("-", colors.removed_fg),
-                            LineKind::Context => (" ", colors.lineno),
-                        };
-                        let x0 = rect.left() + 2.0 * num_w + 6.0;
-                        p.text(egui::pos2(x0, y), egui::Align2::LEFT_CENTER, sign, font.clone(), sign_color);
-                        let job = line_job(
-                            line,
-                            data.highlight.as_ref().and_then(|hl| hl.get(h)).and_then(|v| v.get(l)),
-                            &font,
-                            text_color,
-                        );
-                        let galley = ui.fonts_mut(|f| f.layout_job(job));
-                        let text_pos = egui::pos2(x0 + char_w * 2.0, y - galley.size().y / 2.0);
-                        ui.painter().galley(text_pos, galley, text_color);
-                        if line.no_newline {
-                            ui.painter().text(
-                                rect.right_center() - vec2(6.0, 0.0),
-                                egui::Align2::RIGHT_CENTER,
-                                "⏎̸ no newline",
-                                FontId::proportional(10.0),
-                                colors.lineno,
-                            );
-                        }
-                        if resp.clicked() {
-                            if selected {
-                                selection.remove(&(h, l));
-                            } else {
-                                selection.insert((h, l));
-                            }
-                        }
-                    }
+    // where the text starts: two line-number columns, then the +/- sign
+    let text_x = 2.0 * num_w + 6.0 + char_w * 2.0;
+    let wrap = settings.diff_wrap;
+    let avail = ui.available_width();
+    let per_line = sxs::chars_per_line(avail - text_x - 20.0, char_w);
+    let line = |h: usize, l: usize| &diff.hunks[h].lines[l];
+    let heights: Vec<f32> = rows
+        .iter()
+        .map(|r| match *r {
+            DiffRow::Line(h, l) if wrap => {
+                sxs::wrapped_lines(sxs::chars_in(&line(h, l).content), per_line) as f32 * line_h + 4.0
+            }
+            _ => row_h,
+        })
+        .collect();
+    // without wrapping, rows are as wide as the longest line so the area scrolls sideways
+    let width = if wrap {
+        avail
+    } else {
+        let longest = sxs::max_chars(diff.hunks.iter().flat_map(|h| &h.lines).map(|l| l.content.as_str()));
+        avail.max(text_x + longest as f32 * char_w + 100.0)
+    };
+    let area = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
+    let area = area.auto_shrink([false, false]).id_salt(("diff", &diff.path));
+    sxs::variable_rows(ui, area, &heights, width, None, |ui, i, rect| match rows[i] {
+        DiffRow::Hunk(h) => {
+            let hunk = &diff.hunks[h];
+            ui.painter().rect_filled(rect, 0.0, colors.hunk_bg);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect.shrink2(vec2(6.0, 1.0)))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            child.label(RichText::new(&hunk.header).font(font.clone()).color(colors.lineno));
+            if partial {
+                child.add_space(16.0);
+                hunk_buttons(&mut child, diff, h, mode, row_h, actions);
+            }
+        }
+        DiffRow::Line(h, l) => {
+            let line = line(h, l);
+            let selectable = partial && line.kind != LineKind::Context;
+            let selected = selection.contains(&(h, l));
+            let sense = if selectable { Sense::click() } else { Sense::hover() };
+            let resp = ui.interact(rect, ui.make_persistent_id(("diff_line", h, l)), sense);
+            let bg = match (selected, line.kind) {
+                (true, _) => colors.selected_bg,
+                (_, LineKind::Added) => colors.added_bg,
+                (_, LineKind::Removed) => colors.removed_bg,
+                _ => Color32::TRANSPARENT,
+            };
+            if bg != Color32::TRANSPARENT {
+                ui.painter().rect_filled(rect, 0.0, bg);
+            }
+            if selectable && resp.hovered() {
+                ui.painter().rect_stroke(rect, 0.0, (1.0, colors.selected_bg), egui::StrokeKind::Inside);
+            }
+            let num = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+            // numbers and sign sit on the first visual line
+            let y = rect.top() + row_h / 2.0;
+            let p = ui.painter();
+            p.text(
+                egui::pos2(rect.left() + num_w - 4.0, y),
+                egui::Align2::RIGHT_CENTER,
+                num(line.old_lineno),
+                font.clone(),
+                colors.lineno,
+            );
+            p.text(
+                egui::pos2(rect.left() + 2.0 * num_w - 4.0, y),
+                egui::Align2::RIGHT_CENTER,
+                num(line.new_lineno),
+                font.clone(),
+                colors.lineno,
+            );
+            let (sign, sign_color) = match line.kind {
+                LineKind::Added => ("+", colors.added_fg),
+                LineKind::Removed => ("-", colors.removed_fg),
+                LineKind::Context => (" ", colors.lineno),
+            };
+            let x0 = rect.left() + 2.0 * num_w + 6.0;
+            p.text(egui::pos2(x0, y), egui::Align2::LEFT_CENTER, sign, font.clone(), sign_color);
+            let mut job = line_job(
+                line,
+                data.highlight.as_ref().and_then(|hl| hl.get(h)).and_then(|v| v.get(l)),
+                &font,
+                text_color,
+            );
+            if wrap {
+                sxs::wrap_job(&mut job, per_line, char_w);
+            }
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            ui.painter().galley(egui::pos2(rect.left() + text_x, rect.top() + 2.0), galley, text_color);
+            if line.no_newline {
+                ui.painter().text(
+                    egui::pos2(rect.right() - 6.0, y),
+                    egui::Align2::RIGHT_CENTER,
+                    "⏎̸ no newline",
+                    FontId::proportional(10.0),
+                    colors.lineno,
+                );
+            }
+            if resp.clicked() {
+                if selected {
+                    selection.remove(&(h, l));
+                } else {
+                    selection.insert((h, l));
                 }
             }
-        },
-    );
+        }
+    });
 }
 
 /// Stage / unstage / discard buttons for a hunk header.
@@ -297,6 +310,16 @@ fn layout_toggle(ui: &mut Ui, side_by_side: &mut bool, selection: &mut BTreeSet<
     }
 }
 
+/// Wrap long lines, or scroll sideways to see them.
+pub fn wrap_toggle(ui: &mut Ui, wrap: &mut bool) {
+    use egui_phosphor::regular as icon;
+    ui.toggle_value(wrap, icon::TEXT_ALIGN_LEFT).on_hover_text(if *wrap {
+        "Long lines wrap (click to scroll sideways instead)"
+    } else {
+        "Wrap long lines"
+    });
+}
+
 fn split_cell<'a>(
     data: &'a DiffData,
     (h, l): (usize, usize),
@@ -313,7 +336,7 @@ fn split_cell<'a>(
 }
 
 /// The hunks side by side.
-fn show_split(ui: &mut Ui, data: &DiffData, mode: DiffMode, partial: bool, actions: &mut Vec<Action>) {
+fn show_split(ui: &mut Ui, data: &DiffData, mode: DiffMode, partial: bool, wrap: bool, actions: &mut Vec<Action>) {
     let diff = &data.diff;
     let lines = || diff.hunks.iter().flat_map(|h| &h.lines);
     let max_lineno = lines().filter_map(|l| l.new_lineno.max(l.old_lineno)).max().unwrap_or(0);
@@ -327,6 +350,7 @@ fn show_split(ui: &mut Ui, data: &DiffData, mode: DiffMode, partial: bool, actio
         max_lineno,
         max_chars,
         None,
+        wrap,
         &mut h_offset,
         |i| match &data.split[i] {
             SplitRow::Header(h) => RowView::Header { text: &diff.hunks[*h].header, index: *h },
