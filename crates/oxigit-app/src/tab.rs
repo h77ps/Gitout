@@ -134,6 +134,10 @@ pub struct MergeTool {
 }
 
 /// The conflicted file shown in [`View::Merge`].
+/// The commits checked for squashing (oldest first), and the answer: the remote branches that
+/// already have them, or why they can't be squashed.
+pub type SquashCheck = (Vec<String>, Result<Vec<String>, String>);
+
 pub struct MergeToolState {
     pub path: String,
     /// `None` while loading.
@@ -309,8 +313,9 @@ pub struct RepoTab {
     pub picked: BTreeSet<String>,
     pub scroll_to_selected: bool,
     pub history_filter: String,
-    /// Whether the commits picked in history (oldest first) can be squashed; `Err` says why not.
-    pub squash_check: Option<(Vec<String>, Result<(), String>)>,
+    /// Whether the commits picked in history (oldest first) can be squashed, with the remote
+    /// branches that already have them; `Err` says why not.
+    pub squash_check: Option<SquashCheck>,
 
     pub selected_change: Option<SelectedChange>,
     pub working_diff: Option<DiffData>,

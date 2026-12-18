@@ -243,12 +243,13 @@ tab. External tools stay available from context menus.
   several files can be merged. (Each file in Changes → Conflicts already had Resolve…, double-click and a menu.)
 - [x] Squash: with 2+ commits selected in history, "Squash N commits…" (right-click menu and the selection
   bar) opens a dialog whose message starts as the commits' messages, oldest first, a blank line apart. Allowed
-  only for an unbroken run on the checked-out branch, no merge in or after it, nothing already on a remote or on
-  another local branch, all authored by you (`user.email`), no merge/rebase in progress; otherwise the item is
-  disabled with the reason. Core `Repo::squash_check` + `Op::Squash`: one `commit-tree` with the newest commit's
+  only for an unbroken run on the checked-out branch, no merge in or after it, nothing on another local branch,
+  all authored by you (`user.email`), no merge/rebase in progress; otherwise the item is disabled with the
+  reason. Pushed commits can be squashed: the dialog warns which remote branches have them and that the next
+  push needs force (offered when the push is refused). Core `Repo::squash_check` + `Op::Squash`: one `commit-tree` with the newest commit's
   tree and the oldest's author, then `reset --soft` (run ends at the tip) or `rebase --autostash --onto` (later
-  commits replayed; cannot conflict). 7 core tests (tip, middle with uncommitted work, author, staged changes,
-  every refusal).
+  commits replayed; cannot conflict). 8 core tests (tip, middle with uncommitted work, author, staged changes,
+  pushed commits then a force push, every refusal).
 
 ### Phase 7: Terminal mode
 - [x] Third sidebar mode **Terminal** (Ctrl+3, View menu): a real terminal (`alacritty_terminal` 0.26 engine,

@@ -105,11 +105,13 @@ pub enum Dialog {
         url: String,
         path: String,
     },
-    /// `commits` oldest first; `lines` describe them ("abc1234 Summary").
+    /// `commits` oldest first; `lines` describe them ("abc1234 Summary"); `pushed_to` lists remote
+    /// branches that already have some of them.
     Squash {
         commits: Vec<String>,
         lines: Vec<String>,
         message: String,
+        pushed_to: Vec<String>,
     },
 }
 
@@ -465,7 +467,7 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             ui.weak("Clones it into the folder, with its own submodules, and stages it. Commit to record it.");
         }
         Dialog::RenameRemote { new, .. } => focus(text_row(ui, "New name", new, "")),
-        Dialog::Squash { lines, message, .. } => {
+        Dialog::Squash { lines, message, pushed_to, .. } => {
             ui.set_width(560.0);
             ui.label("These commits become one commit, with the files of the newest and the author of the oldest:");
             egui::ScrollArea::vertical().max_height(110.0).id_salt("squash_commits").show(ui, |ui| {
@@ -485,6 +487,19 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
                 r.request_focus();
             }
             ui.weak("Enter starts a new line. The commits after these are kept, on top of the squashed one.");
+            if !pushed_to.is_empty() {
+                ui.add_space(4.0);
+                ui.colored_label(
+                    theme::WARNING,
+                    format!(
+                        "{}  Already pushed to {}. Squashing rewrites those commits, so the next push needs force \
+                         (Oxigit offers it when the push is refused). Anyone else with them will have to reset \
+                         their copy.",
+                        egui_phosphor::regular::WARNING,
+                        pushed_to.join(", ")
+                    ),
+                );
+            }
         }
         Dialog::Push { remote, branch, set_upstream, force } => {
             let remotes: Vec<String> =
@@ -626,9 +641,19 @@ mod tests {
 
     #[test]
     fn squash_needs_a_message_and_keeps_it_as_typed() {
-        let d = Dialog::Squash { commits: vec!["a".into(), "b".into()], lines: vec![], message: "One\n\nTwo\n".into() };
+        let d = Dialog::Squash {
+            commits: vec!["a".into(), "b".into()],
+            lines: vec![],
+            message: "One\n\nTwo\n".into(),
+            pushed_to: vec![],
+        };
         assert_eq!(op(&d), Op::Squash { commits: vec!["a".into(), "b".into()], message: "One\n\nTwo\n".into() });
-        let empty = Dialog::Squash { commits: vec!["a".into(), "b".into()], lines: vec![], message: " \n ".into() };
+        let empty = Dialog::Squash {
+            commits: vec!["a".into(), "b".into()],
+            lines: vec![],
+            message: " \n ".into(),
+            pushed_to: vec![],
+        };
         assert!(empty.submit().is_err());
         assert_eq!(d.title(), "Squash 2 commits");
     }

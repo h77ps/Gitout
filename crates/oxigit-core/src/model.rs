@@ -465,4 +465,6 @@ pub struct SquashPlan {
     pub parent: Option<String>,
     /// The newest selected commit is the branch tip, so nothing needs replaying.
     pub at_head: bool,
+    /// Remote branches that already have some of the commits (pushing afterwards needs force).
+    pub pushed_to: Vec<String>,
 }

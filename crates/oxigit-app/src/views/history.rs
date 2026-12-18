@@ -455,33 +455,41 @@ fn picked_order(log: &LogData, picked: &BTreeSet<String>) -> Vec<String> {
 
 /// The squash dialog for `order` (oldest first), its message the commits' messages oldest first,
 /// separated by a blank line.
-fn squash_dialog(log: &LogData, order: Vec<String>) -> Action {
+fn squash_dialog(log: &LogData, order: Vec<String>, pushed_to: Vec<String>) -> Action {
     let commits: Vec<&oxigit_core::model::CommitInfo> =
         order.iter().filter_map(|id| log.commits.iter().find(|c| &c.id == id)).collect();
     let message = commits.iter().map(|c| c.message.trim()).collect::<Vec<_>>().join("\n\n");
     let lines = commits.iter().map(|c| format!("{} {}", c.short_id, c.summary)).collect();
-    Action::Dialog(Dialog::Squash { commits: order, lines, message })
+    Action::Dialog(Dialog::Squash { commits: order, lines, message, pushed_to })
 }
 
 /// The squash button or menu item for the picked commits (oldest first): enabled once the
 /// repository says they can be squashed, otherwise with the reason.
 fn squash_button(
     ui: &mut Ui,
-    check: Option<&(Vec<String>, Result<(), String>)>,
+    check: Option<&crate::tab::SquashCheck>,
     log: &LogData,
     order: &[String],
     actions: &mut Vec<Action>,
 ) -> bool {
     let state = check.filter(|(c, _)| c == order).map(|(_, r)| r.clone());
     let text = format!("Squash {} commits…", order.len());
-    let r = ui.add_enabled(matches!(state, Some(Ok(()))), egui::Button::new(text));
+    let r = ui.add_enabled(matches!(state, Some(Ok(_))), egui::Button::new(text));
     let r = match &state {
-        Some(Ok(())) => r.on_hover_text("Combine them into one commit with a message you write"),
+        Some(Ok(pushed)) if pushed.is_empty() => {
+            r.on_hover_text("Combine them into one commit with a message you write")
+        }
+        Some(Ok(pushed)) => r.on_hover_text(format!(
+            "Combine them into one commit with a message you write.\nAlready pushed to {}: the next push needs force.",
+            pushed.join(", ")
+        )),
         Some(Err(why)) => r.on_disabled_hover_text(why.as_str()),
         None => r.on_disabled_hover_text("Checking whether these commits can be squashed…"),
     };
-    if r.clicked() {
-        actions.push(squash_dialog(log, order.to_vec()));
+    if r.clicked()
+        && let Some(Ok(pushed)) = state
+    {
+        actions.push(squash_dialog(log, order.to_vec(), pushed));
         return true;
     }
     false
@@ -651,8 +659,9 @@ mod tests {
         log.commits[0].message = "Third\n\nwith a body\n".into();
         log.commits[2].message = "First\n".into();
         let picked: BTreeSet<String> = ["c3".to_string(), "c1".to_string()].into();
-        match squash_dialog(&log, picked_order(&log, &picked)) {
-            Action::Dialog(Dialog::Squash { commits, lines, message }) => {
+        match squash_dialog(&log, picked_order(&log, &picked), vec!["origin/x".into()]) {
+            Action::Dialog(Dialog::Squash { commits, lines, message, pushed_to }) => {
+                assert_eq!(pushed_to, ["origin/x"]);
                 assert_eq!(commits, ["c1", "c3"]);
                 assert_eq!(message, "First\n\nThird\n\nwith a body");
                 assert_eq!(lines.len(), 2);

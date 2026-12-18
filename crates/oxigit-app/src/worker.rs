@@ -200,10 +200,11 @@ pub enum Response {
         items: Vec<TodoItem>,
     },
     Compare(Box<CompareData>),
-    /// Whether `commits` can be squashed, and why not.
+    /// Whether `commits` can be squashed (with the remote branches that already have them), and
+    /// why not.
     SquashCheck {
         commits: Vec<String>,
-        result: Result<(), String>,
+        result: Result<Vec<String>, String>,
     },
     OpStarted(String),
     Progress(String),
@@ -328,7 +329,7 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     Err(e) => send(Response::Error(e.to_string())),
                 },
                 Request::CheckSquash { commits } => {
-                    let result = repo.squash_check(&commits).map(|_| ());
+                    let result = repo.squash_check(&commits).map(|plan| plan.pushed_to);
                     send(Response::SquashCheck { commits, result });
                 }
                 Request::LoadConflict { path } => {

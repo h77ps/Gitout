@@ -94,16 +94,31 @@ fn refuses_what_should_not_be_squashed() {
 }
 
 #[test]
-fn refuses_published_commits_merges_and_a_detached_head() {
+fn pushed_commits_can_be_squashed_and_say_where_they_are() {
     let (t, ids) = feature();
     let remote = bare_remote();
     t.run(Op::AddRemote { name: s("origin"), url: remote.path().to_string_lossy().into_owned() });
     t.run(Op::Push { remote: s("origin"), branch: s("feature"), set_upstream: true, force: PushForce::No });
-    let pushed = t.repo.squash_check(&[ids[2].clone(), ids[3].clone()]).unwrap_err();
-    assert!(pushed.contains("origin/feature"), "{pushed}");
+    let plan = t.repo.squash_check(&[ids[2].clone(), ids[3].clone()]).unwrap();
+    assert_eq!(plan.pushed_to, ["origin/feature"]);
     let a = t.commit_file("a.txt", "a\n", "a");
     let b = t.commit_file("b.txt", "b\n", "b");
-    assert!(t.repo.squash_check(&[a.clone(), b.clone()]).is_ok(), "new commits are not pushed yet");
+    assert!(t.repo.squash_check(&[a.clone(), b.clone()]).unwrap().pushed_to.is_empty(), "not pushed yet");
+
+    // squashing pushed commits works; the next push then needs force
+    t.run(squash(&t, &[&ids[2], &ids[3]], "three and four"));
+    assert_eq!(t.log_subjects()[..4], ["b", "a", "three and four", "two"]);
+    let err =
+        t.run_err(Op::Push { remote: s("origin"), branch: s("feature"), set_upstream: false, force: PushForce::No });
+    assert!(err.contains("rejected") || err.contains("non-fast-forward"), "{err}");
+    t.run(Op::Push { remote: s("origin"), branch: s("feature"), set_upstream: false, force: PushForce::WithLease });
+}
+
+#[test]
+fn refuses_merges_and_a_detached_head() {
+    let (t, _ids) = feature();
+    let a = t.commit_file("a.txt", "a\n", "a");
+    let b = t.commit_file("b.txt", "b\n", "b");
 
     // a merge commit in the run, or after it
     t.git(&["checkout", "-q", "-b", "side", "main"]);
