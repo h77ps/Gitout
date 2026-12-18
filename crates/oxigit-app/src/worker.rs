@@ -1,6 +1,7 @@
 //! Background thread per repository: the UI sends [`Request`]s and drains
 //! [`Response`]s each frame, so git never blocks rendering.
 
+use oxigit_core::undo::{UndoEntry, UndoJournal, UndoPlan};
 use std::sync::Arc;
 use std::thread;
 
@@ -36,6 +37,12 @@ pub enum Request {
     /// Can these commits be squashed? (`Repo::squash_check`)
     CheckSquash {
         commits: Vec<String>,
+    },
+    /// Can the newest undo (or redo) entry be applied? `id`, when given, must be that entry (an
+    /// Undo button on a toast names the op it belongs to).
+    CheckUndo {
+        redo: bool,
+        id: Option<u64>,
     },
     /// Can `commit` be uncommitted? (`Repo::uncommit_check`)
     CheckUncommit {
@@ -217,12 +224,48 @@ pub enum Response {
     OpFinished {
         op: Op,
         result: Result<String, String>,
+        /// The undo entry this op made, if it made one.
+        recorded: Option<u64>,
     },
+    /// The journal after an op: what undo and redo would do next, and the undo labels, newest first.
+    UndoState(UndoState),
+    /// The entry to undo or redo and what that will do, or why it can't be done.
+    UndoCheck(Result<(Box<UndoEntry>, UndoPlan), String>),
     Command(CommandRecord),
     Error(String),
 }
 
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
+/// What the toolbar and menus show for undo and redo: entry ids and labels.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UndoState {
+    pub undo: Option<(u64, String)>,
+    pub redo: Option<(u64, String)>,
+    /// Labels of the undo entries, newest first.
+    pub history: Vec<String>,
+}
+
+impl UndoState {
+    fn of(j: &UndoJournal) -> Self {
+        UndoState {
+            undo: j.top().map(|e| (e.id, e.label.clone())),
+            redo: j.redo_top().map(|e| (e.id, e.label.clone())),
+            history: j.entries().map(|e| e.label.clone()).collect(),
+        }
+    }
+}
+
+/// The entry to undo (or redo) and its check.
+fn check_undo(repo: &Repo, j: &UndoJournal, redo: bool, id: Option<u64>) -> Result<(Box<UndoEntry>, UndoPlan), String> {
+    let what = if redo { "redo" } else { "undo" };
+    let entry = if redo { j.redo_top() } else { j.top() }.ok_or_else(|| format!("Nothing to {what}."))?;
+    if id.is_some_and(|id| id != entry.id) {
+        return Err(format!("That is no longer the last thing done: {what} \"{}\" first.", entry.label));
+    }
+    let plan = repo.undo_check(entry).map_err(|e| format!("Can't {what} \"{}\": {e}", entry.label))?;
+    Ok((Box::new(entry.clone()), plan))
+}
 
 pub struct Worker {
     tx: Sender<Request>,
@@ -281,8 +324,8 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
         let _ = tx.send(r);
         notify();
     };
-    // ops go through the journal, so they can be undone (UI in PLAN step 8.4)
-    let mut journal = oxigit_core::undo::UndoJournal::default();
+    // ops go through the journal, so they can be undone
+    let mut journal = UndoJournal::default();
     while let Ok(first) = rx.recv() {
         // Coalesce queued requests: one refresh per batch, after any ops.
         let mut batch = vec![first];
@@ -297,10 +340,14 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                 }
                 Request::Run(op) => {
                     send(Response::OpStarted(op.label()));
+                    let top = journal.top().map(|e| e.id);
                     let result = journal
                         .run(&repo, &op, &mut |line| send(Response::Progress(line.to_string())))
                         .map_err(|e| e.to_string());
-                    send(Response::OpFinished { op, result });
+                    let new_top = journal.top().map(|e| e.id);
+                    let recorded = new_top.filter(|_| new_top != top && !matches!(op, Op::Undo { .. }));
+                    send(Response::OpFinished { op, result, recorded });
+                    send(Response::UndoState(UndoState::of(&journal)));
                     refresh = true;
                 }
                 Request::LoadCommit { id } => {
@@ -340,6 +387,7 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     let result = repo.squash_check(&commits).map(|plan| plan.pushed_to);
                     send(Response::SquashCheck { commits, result });
                 }
+                Request::CheckUndo { redo, id } => send(Response::UndoCheck(check_undo(&repo, &journal, redo, id))),
                 Request::CheckUncommit { commit } => send(Response::UncommitCheck(repo.uncommit_check(&commit))),
                 Request::LoadConflict { path } => {
                     let data = repo
@@ -452,6 +500,59 @@ mod tests {
         assert!(seen.iter().any(|r| matches!(r, Response::OpFinished { result: Ok(_), .. })));
         match seen.last() {
             Some(Response::Snapshot(s)) => assert_eq!(s.status.staged.len(), 1),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn ops_are_recorded_and_undo_is_checked_first() {
+        let (d, r) = repo();
+        std::fs::write(d.path().join("b.txt"), "b\n").unwrap();
+        let w = Worker::spawn(r, Options::default(), Arc::new(|| {}));
+        w.send(Request::Run(Op::Stage { paths: vec!["b.txt".into()] }));
+        let seen = wait_for(&w, |r| matches!(r, Response::UndoState(_)));
+        assert!(
+            seen.iter().any(|r| matches!(r, Response::OpFinished { recorded: None, .. })),
+            "staging is not recorded"
+        );
+
+        let commit = Op::Commit { message: "b".into(), amend: false, signoff: false, allow_empty: false };
+        w.send(Request::Run(commit));
+        let seen = wait_for(&w, |r| matches!(r, Response::UndoState(_)));
+        let id = match seen.iter().find(|r| matches!(r, Response::OpFinished { .. })) {
+            Some(Response::OpFinished { recorded: Some(id), .. }) => *id,
+            other => panic!("{other:?}"),
+        };
+        match seen.last() {
+            Some(Response::UndoState(s)) => {
+                assert_eq!(s.undo, Some((id, "Commit".to_string())));
+                assert_eq!(s.redo, None);
+                assert_eq!(s.history, ["Commit"]);
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // an undo button for an entry that is no longer the newest is refused
+        w.send(Request::CheckUndo { redo: false, id: Some(id + 100) });
+        let seen = wait_for(&w, |r| matches!(r, Response::UndoCheck(_)));
+        assert!(matches!(seen.last(), Some(Response::UndoCheck(Err(e))) if e.contains("no longer")));
+
+        w.send(Request::CheckUndo { redo: false, id: Some(id) });
+        let seen = wait_for(&w, |r| matches!(r, Response::UndoCheck(_)));
+        let entry = match seen.last() {
+            Some(Response::UndoCheck(Ok((entry, plan)))) => {
+                assert!(!plan.touches_files, "undoing a commit leaves the files alone");
+                entry.clone()
+            }
+            other => panic!("{other:?}"),
+        };
+        w.send(Request::Run(Op::Undo { entry }));
+        let seen = wait_for(&w, |r| matches!(r, Response::UndoState(_)));
+        match seen.last() {
+            Some(Response::UndoState(s)) => {
+                assert_eq!(s.undo, None);
+                assert_eq!(s.redo.as_ref().map(|r| r.1.as_str()), Some("Commit"));
+            }
             other => panic!("{other:?}"),
         }
     }

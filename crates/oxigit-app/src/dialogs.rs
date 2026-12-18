@@ -113,6 +113,11 @@ pub enum Dialog {
         message: String,
         pushed_to: Vec<String>,
     },
+    /// Confirm an undo (or redo) that changes files or takes pushed commits off a branch.
+    Undo {
+        entry: Box<oxigit_core::undo::UndoEntry>,
+        plan: oxigit_core::undo::UndoPlan,
+    },
     /// Undo the newest commit, keeping its changes staged; `pushed_to` lists remote branches that
     /// already have it.
     Uncommit {
@@ -174,6 +179,7 @@ impl Dialog {
             Dialog::AddSubmodule { .. } => "Add submodule".into(),
             Dialog::Squash { commits, .. } => format!("Squash {} commits", commits.len()),
             Dialog::Uncommit { .. } => "Uncommit last commit".into(),
+            Dialog::Undo { entry, .. } => format!("{} {}", if entry.redo { "Redo" } else { "Undo" }, entry.label),
         }
     }
 
@@ -254,6 +260,7 @@ impl Dialog {
                 run(Op::Squash { commits: commits.clone(), message: message.clone() })
             }
             Dialog::Uncommit { commit, .. } => run(Op::Uncommit { commit: commit.clone() }),
+            Dialog::Undo { entry, .. } => run(Op::Undo { entry: entry.clone() }),
         }
     }
 
@@ -281,6 +288,13 @@ impl Dialog {
             Dialog::AddSubmodule { .. } => "Add submodule",
             Dialog::Squash { .. } => "Squash",
             Dialog::Uncommit { .. } => "Uncommit",
+            Dialog::Undo { entry, .. } => {
+                if entry.redo {
+                    "Redo"
+                } else {
+                    "Undo"
+                }
+            }
         }
     }
 
@@ -477,6 +491,28 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             ui.weak("Clones it into the folder, with its own submodules, and stages it. Commit to record it.");
         }
         Dialog::RenameRemote { new, .. } => focus(text_row(ui, "New name", new, "")),
+        Dialog::Undo { entry, plan } => {
+            ui.label(if entry.redo { "Redoing this will:" } else { "Undoing this will:" });
+            for c in &plan.changes {
+                ui.label(format!("  •  {c}"));
+            }
+            if plan.touches_files {
+                ui.weak("Files go back to how they were. Redo brings this back.");
+            }
+            if !plan.pushed_to.is_empty() {
+                ui.add_space(4.0);
+                ui.colored_label(
+                    theme::WARNING,
+                    format!(
+                        "{}  {} already {} commits this takes off the branch. If you push the branch afterwards, \
+                         the push needs force (Oxigit offers it when the push is refused).",
+                        egui_phosphor::regular::WARNING,
+                        plan.pushed_to.join(", "),
+                        if plan.pushed_to.len() == 1 { "has" } else { "have" }
+                    ),
+                );
+            }
+        }
         Dialog::Uncommit { commit, summary, pushed_to } => {
             ui.label("Undo this commit? Its changes go back to the staged files, and its message to the commit box.");
             ui.label(RichText::new(format!("{} {summary}", &commit[..commit.len().min(7)])).monospace().weak());

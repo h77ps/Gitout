@@ -24,8 +24,8 @@ warnings`). Before every commit, run the local gates:
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
-3. **Undo (Phase 8):** core done (8.1, 8.2, 8.3, 8.5). Next: 8.4, the UI, then 8.6.
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
+3. **Undo (Phase 8):** 8.1 to 8.5 done. Next: 8.6, the reflog viewer. Then click through it (item 2).
 4. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 5. **Release process** (v0.1.0 to v0.11.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -357,9 +357,15 @@ terminal are not in the journal; for those, see the reflog viewer below.
   two snapshots, `checkout-index` from a temporary index), removes the rest (and folders left empty), and
   puts the index back. Refused if any file or the index changed since. A Files op that changed nothing is
   not recorded.
-- [ ] 8.4 UI: an Undo/Redo pair in the toolbar whose hover text says what will happen. Ctrl+Z and Ctrl+Shift+Z
-  work only when no text field has focus (the commit box and terminal keep their own). An "Undo" button
-  on the success toast. A confirmation only when the undo touches files. A View → Undo history list.
+- [x] 8.4 UI: Undo and Redo buttons in the toolbar after Refresh (hover says "Undo Merge feature"),
+  Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y (Cmd on macOS; only when no text field has the keyboard, so the commit
+  box keeps its own undo, and never in the terminal), View → Undo / Redo / Undo history. Every recorded op's
+  toast gets an Undo button (8 s), tied to that entry: if something else was recorded since, the worker
+  refuses ("That is no longer the last thing done"). The worker sends `UndoState` after each op and answers
+  `CheckUndo` with the entry and its `UndoPlan`. An undo that only moves refs and takes no pushed
+  commits off a branch runs at once (redo brings it back); otherwise `Dialog::Undo` lists what will change,
+  with the force-push warning. Tests: worker (recorded id, state, stale Undo button refused, check, undo
+  moves it to redo) and the shortcut keys. Not tried in the running app.
 - [x] 8.5 Redo (core): a successful undo records its reverse on a redo list (`UndoEntry::redo`, op label "Redo
   …"), redoing records the reverse back, and a newly recorded op clears the redo list. 24 core tests in
   `tests/undo.rs`: every op above is checked by `round_trip` (undo, redo, undo again, comparing refs,

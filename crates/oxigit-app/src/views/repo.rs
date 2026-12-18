@@ -137,6 +137,21 @@ fn toolbar_buttons(
     if ui.add(theme::tool_button(icon::ARROW_CLOCKWISE, "")).on_hover_text("Refresh (F5)").clicked() {
         actions.push(Action::Refresh);
     }
+    let u = &tab.undo_state;
+    let undo = ui
+        .add_enabled(u.undo.is_some(), theme::tool_button(icon::ARROW_U_UP_LEFT, ""))
+        .on_hover_text(u.undo.as_ref().map(|(_, l)| format!("Undo {l}  (Ctrl+Z)")).unwrap_or_default())
+        .on_disabled_hover_text("Nothing to undo");
+    if undo.clicked() {
+        actions.push(Action::Undo { redo: false, id: None });
+    }
+    let redo = ui
+        .add_enabled(u.redo.is_some(), theme::tool_button(icon::ARROW_U_UP_RIGHT, ""))
+        .on_hover_text(u.redo.as_ref().map(|(_, l)| format!("Redo {l}  (Ctrl+Shift+Z)")).unwrap_or_default())
+        .on_disabled_hover_text("Nothing to redo");
+    if redo.clicked() {
+        actions.push(Action::Undo { redo: true, id: None });
+    }
     ui.separator();
     if ui
         .add_enabled(has_remote, tb(compact, icon::CLOUD_ARROW_DOWN, "Fetch"))

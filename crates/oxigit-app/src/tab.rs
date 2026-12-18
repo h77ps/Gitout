@@ -73,6 +73,11 @@ pub enum Action {
     CheckSquash(Vec<String>),
     /// Undo the newest commit, keeping its changes staged: checks first, then asks.
     Uncommit(String),
+    /// Undo (or redo) the newest journal entry; `id`, when given, must be that entry.
+    Undo {
+        redo: bool,
+        id: Option<u64>,
+    },
     /// Scroll the history table to the selected commit.
     ScrollToSelected,
     /// Open a path (e.g. a worktree) in a new tab.
@@ -94,17 +99,19 @@ pub struct Toast {
     pub text: String,
     /// Full text for the error details window, when `text` is a summary.
     pub details: Option<String>,
+    /// An Undo button: the repository tab's path and the undo entry it reverses.
+    pub undo: Option<(PathBuf, u64)>,
 }
 
 impl Toast {
     pub fn error(t: impl Into<String>) -> Self {
-        Toast { kind: ToastKind::Error, text: t.into(), details: None }
+        Toast { kind: ToastKind::Error, text: t.into(), details: None, undo: None }
     }
     pub fn info(t: impl Into<String>) -> Self {
-        Toast { kind: ToastKind::Info, text: t.into(), details: None }
+        Toast { kind: ToastKind::Info, text: t.into(), details: None, undo: None }
     }
     pub fn success(t: impl Into<String>) -> Self {
-        Toast { kind: ToastKind::Success, text: t.into(), details: None }
+        Toast { kind: ToastKind::Success, text: t.into(), details: None, undo: None }
     }
 }
 
@@ -320,6 +327,8 @@ pub struct RepoTab {
     /// Whether the commits picked in history (oldest first) can be squashed, with the remote
     /// branches that already have them; `Err` says why not.
     pub squash_check: Option<SquashCheck>,
+    /// What undo and redo would do next (from the worker's journal).
+    pub undo_state: crate::worker::UndoState,
 
     pub selected_change: Option<SelectedChange>,
     pub working_diff: Option<DiffData>,
@@ -375,6 +384,7 @@ impl RepoTab {
             scroll_to_selected: false,
             history_filter: String::new(),
             squash_check: None,
+            undo_state: Default::default(),
             selected_change: None,
             working_diff: None,
             line_selection: BTreeSet::new(),
@@ -497,9 +507,20 @@ impl RepoTab {
                 self.progress = None;
             }
             Response::Progress(p) => self.progress = Some(p),
-            Response::OpFinished { op, result } => {
+            Response::UndoState(state) => self.undo_state = state,
+            Response::UndoCheck(Ok((entry, plan))) => {
+                if !plan.touches_files && plan.pushed_to.is_empty() {
+                    // only refs move, and redo brings them back: no need to ask
+                    self.send(Request::Run(Op::Undo { entry }));
+                } else if self.dialog.is_none() {
+                    self.dialog = Some(Dialog::Undo { entry, plan });
+                }
+            }
+            Response::UndoCheck(Err(e)) => self.toasts.push(Toast::error(e)),
+            Response::OpFinished { op, result, recorded } => {
                 self.busy = None;
                 self.progress = None;
+                let toasts_before = self.toasts.len();
                 match result {
                     Ok(_) => {
                         if let Op::SaveMergeResult { path, mark_resolved: true, .. } = &op
@@ -529,8 +550,20 @@ impl RepoTab {
                             }
                             self.amend = false;
                         }
-                        if op.is_network() || matches!(op, Op::Commit { .. } | Op::Merge { .. } | Op::Rebase { .. }) {
+                        if let Op::Undo { entry } = &op {
+                            let what = if entry.redo { "Redone" } else { "Undone" };
+                            self.toasts.push(Toast::success(format!("{what}: {}", entry.label)));
+                        } else if (op.is_network()
+                            || recorded.is_some()
+                            || matches!(op, Op::Commit { .. } | Op::Merge { .. } | Op::Rebase { .. }))
+                            && self.toasts.len() == toasts_before
+                        {
                             self.toasts.push(Toast::success(format!("{} — done", op.label())));
+                        }
+                        if let Some(id) = recorded
+                            && let Some(t) = self.toasts.last_mut()
+                        {
+                            t.undo = Some((self.path.clone(), id));
                         }
                     }
                     Err(e) => match force_push_offer(&op, &e) {
@@ -684,6 +717,7 @@ impl RepoTab {
                     self.send(Request::Refresh);
                 }
                 Action::Uncommit(commit) => self.send(Request::CheckUncommit { commit }),
+                Action::Undo { redo, id } => self.send(Request::CheckUndo { redo, id }),
                 Action::CheckSquash(commits) => {
                     if commits.len() > 1 {
                         self.send(Request::CheckSquash { commits });
@@ -715,6 +749,7 @@ impl RepoTab {
                     "Command: {cmd}\n{e}\n\nSet the editor command in View → Settings. Use a full path if the \
                      program is not on PATH, and {{path}} to choose where the folder goes."
                 )),
+                undo: None,
             }),
         }
     }
@@ -794,6 +829,7 @@ pub fn op_failed_toast(label: &str, err: &str) -> Toast {
         kind: ToastKind::Error,
         text: format!("{label} failed:\n{}", clean_error(err)),
         details: Some(format!("{label} failed:\n\n{}", err.trim_end())),
+        undo: None,
     }
 }
 

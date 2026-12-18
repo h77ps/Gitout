@@ -190,10 +190,14 @@ impl OxigitApp {
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::L))) {
             self.settings.show_command_log = !self.settings.show_command_log;
         }
+        let undo = if ctx.egui_wants_keyboard_input() { None } else { ctx.input_mut(undo_shortcut) };
         if next_tab && !self.tabs.is_empty() {
             self.active = (self.active + 1) % self.tabs.len();
         }
         if let Some(tab) = self.tabs.get_mut(self.active) {
+            if let Some(redo) = undo {
+                tab.apply(vec![Action::Undo { redo, id: None }], ctx, &self.settings);
+            }
             if refresh {
                 tab.send(Request::Refresh);
             }
@@ -284,6 +288,31 @@ impl OxigitApp {
                     if ui.button("Terminal  (Ctrl+`)").clicked() {
                         tab.view = View::Terminal;
                         ui.close();
+                    }
+                    ui.separator();
+                    let mut undo_action = None;
+                    let undo = tab.undo_state.undo.as_ref().map(|(_, l)| format!("Undo {l}"));
+                    let redo = tab.undo_state.redo.as_ref().map(|(_, l)| format!("Redo {l}"));
+                    let undo_btn = egui::Button::new(undo.unwrap_or_else(|| "Undo".into())).shortcut_text("Ctrl+Z");
+                    if ui.add_enabled(tab.undo_state.undo.is_some(), undo_btn).clicked() {
+                        undo_action = Some(false);
+                    }
+                    let redo_btn =
+                        egui::Button::new(redo.unwrap_or_else(|| "Redo".into())).shortcut_text("Ctrl+Shift+Z");
+                    if ui.add_enabled(tab.undo_state.redo.is_some(), redo_btn).clicked() {
+                        undo_action = Some(true);
+                    }
+                    ui.add_enabled_ui(!tab.undo_state.history.is_empty(), |ui| {
+                        ui.menu_button("Undo history", |ui| {
+                            ui.weak("Newest first. Undo goes back one step at a time.");
+                            for (i, l) in tab.undo_state.history.iter().enumerate() {
+                                ui.label(format!("{}. {l}", i + 1));
+                            }
+                        });
+                    });
+                    if let Some(redo) = undo_action {
+                        ui.close();
+                        tab.apply(vec![Action::Undo { redo, id: None }], &ctx, &self.settings);
                     }
                     ui.separator();
                 }
@@ -837,7 +866,13 @@ impl OxigitApp {
     fn toasts_ui(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.toasts.retain(|(t, at)| {
-            let life = if t.kind == ToastKind::Error { Duration::from_secs(12) } else { Duration::from_secs(4) };
+            let life = if t.kind == ToastKind::Error {
+                Duration::from_secs(12)
+            } else if t.undo.is_some() {
+                Duration::from_secs(8)
+            } else {
+                Duration::from_secs(4)
+            };
             now.duration_since(*at) < life
         });
         if self.toasts.is_empty() {
@@ -846,6 +881,7 @@ impl OxigitApp {
         ctx.request_repaint_after(Duration::from_millis(500));
         let mut dismiss = None;
         let mut open_details = None;
+        let mut undo_clicked = None;
         egui::Area::new(egui::Id::unique("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
             .order(egui::Order::Foreground)
@@ -859,6 +895,20 @@ impl OxigitApp {
                     };
                     let frame = egui::Frame::popup(ui.style()).stroke((1.0, color)).show(ui, |ui| {
                         ui.add(egui::Label::new(RichText::new(&t.text).color(color)).wrap());
+                        if let Some(u) = &t.undo {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .small_button(format!("{}  Undo", egui_phosphor::regular::ARROW_U_UP_LEFT))
+                                    .clicked()
+                                {
+                                    undo_clicked = Some(u.clone());
+                                    dismiss = Some(i);
+                                }
+                                if ui.small_button("Dismiss").clicked() {
+                                    dismiss = Some(i);
+                                }
+                            });
+                        }
                         // With buttons inside, the frame itself must not take clicks.
                         if let Some(d) = &t.details {
                             ui.horizontal(|ui| {
@@ -872,7 +922,7 @@ impl OxigitApp {
                             });
                         }
                     });
-                    if t.details.is_none() {
+                    if t.details.is_none() && t.undo.is_none() {
                         let r = frame.response.interact(egui::Sense::click()).on_hover_text("Click to dismiss");
                         if r.clicked() {
                             dismiss = Some(i);
@@ -886,6 +936,11 @@ impl OxigitApp {
         }
         if open_details.is_some() {
             self.error_window = open_details;
+        }
+        if let Some((path, id)) = undo_clicked
+            && let Some(tab) = self.tabs.iter_mut().find(|t| t.path == path)
+        {
+            tab.apply(vec![Action::Undo { redo: false, id: Some(id) }], ctx, &self.settings);
         }
     }
 
@@ -1087,6 +1142,18 @@ fn view_shortcut(i: &mut egui::InputState, in_terminal: bool) -> Option<ViewKey>
     i.consume_shortcut(&ctrl(Key::Backtick)).then_some(ViewKey::ToggleTerminal)
 }
 
+/// Takes Ctrl+Z (undo, `Some(false)`), Ctrl+Shift+Z or Ctrl+Y (redo, `Some(true)`) from the input; Cmd on
+/// macOS. Call it only when no text field has the keyboard: those keep their own undo.
+fn undo_shortcut(i: &mut egui::InputState) -> Option<bool> {
+    let cmd = |m: Modifiers, k| KeyboardShortcut::new(Modifiers::COMMAND | m, k);
+    // most specific first: Ctrl+Z also matches with Shift held
+    if i.consume_shortcut(&cmd(Modifiers::SHIFT, Key::Z)) || i.consume_shortcut(&cmd(Modifiers::NONE, Key::Y)) {
+        Some(true)
+    } else {
+        i.consume_shortcut(&cmd(Modifiers::NONE, Key::Z)).then_some(false)
+    }
+}
+
 /// The view after `key`; `before_terminal` is the last view shown other than the terminal.
 fn next_view(view: View, before_terminal: View, key: ViewKey) -> View {
     match key {
@@ -1137,6 +1204,26 @@ mod tests {
         }
         assert_eq!(press(Key::H, ctrl(false), false), (Some(ViewKey::History), false));
         assert_eq!(press(Key::H, ctrl(false), true), (None, true), "a shell reads Ctrl+H as Backspace");
+    }
+
+    /// Runs one frame with a key press; returns the undo shortcut read (`Some(true)` = redo).
+    fn press_undo(key: Key, modifiers: Modifiers) -> Option<bool> {
+        let ctx = egui::Context::default();
+        let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let input = egui::RawInput { events: vec![event], ..Default::default() };
+        let mut got = None;
+        let mut out = ctx.run_ui(input, |ui| got = ui.input_mut(super::undo_shortcut));
+        out.textures_delta.clear();
+        got
+    }
+
+    #[test]
+    fn undo_shortcuts() {
+        let cmd = Modifiers::COMMAND;
+        assert_eq!(press_undo(Key::Z, cmd), Some(false));
+        assert_eq!(press_undo(Key::Z, cmd | Modifiers::SHIFT), Some(true));
+        assert_eq!(press_undo(Key::Y, cmd), Some(true));
+        assert_eq!(press_undo(Key::Z, Modifiers::NONE), None);
     }
 
     #[test]
