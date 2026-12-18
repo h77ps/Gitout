@@ -157,30 +157,23 @@ impl OxigitApp {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
-        // a terminal that had the keyboard last frame gets the keys shells use (Ctrl+W, Ctrl+R, …);
-        // switching modes and repository tabs still works from it
+        // a terminal that had the keyboard last frame gets the keys shells use (Ctrl+W, Ctrl+R, Ctrl+H…);
+        // switching views and repository tabs still works from it
         let flag = crate::terminal::view::focus_flag();
         let in_terminal = ctx.data_mut(|d| d.remove_temp::<bool>(flag)).unwrap_or(false);
-        let to_terminal = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num3)));
-        if let Some(tab) = self.tabs.get_mut(self.active)
-            && to_terminal
-        {
-            tab.view = View::Terminal;
+        let view_key = ctx.input_mut(|i| view_shortcut(i, in_terminal));
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            if tab.view != View::Terminal {
+                tab.view_before_terminal = tab.view;
+            }
+            if let Some(key) = view_key {
+                tab.view = next_view(tab.view, tab.view_before_terminal, key);
+            }
         }
         if in_terminal {
-            let to_changes = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num1)));
-            let to_history = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num2)));
             let next_tab = ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
             if next_tab && !self.tabs.is_empty() {
                 self.active = (self.active + 1) % self.tabs.len();
-            }
-            if let Some(tab) = self.tabs.get_mut(self.active) {
-                if to_changes {
-                    tab.view = View::Changes;
-                }
-                if to_history {
-                    tab.view = View::History;
-                }
             }
             return;
         }
@@ -191,12 +184,10 @@ impl OxigitApp {
             self.close_tab(self.active);
         }
         let refresh = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5) || i.consume_shortcut(&cmd(Key::R)));
-        let to_changes = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num1)));
-        let to_history = ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num2)));
         let next_tab = ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
         let open_editor = ctx
             .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::E)));
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Backtick))) {
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::L))) {
             self.settings.show_command_log = !self.settings.show_command_log;
         }
         if next_tab && !self.tabs.is_empty() {
@@ -205,12 +196,6 @@ impl OxigitApp {
         if let Some(tab) = self.tabs.get_mut(self.active) {
             if refresh {
                 tab.send(Request::Refresh);
-            }
-            if to_changes {
-                tab.view = View::Changes;
-            }
-            if to_history {
-                tab.view = View::History;
             }
             if open_editor {
                 tab.open_in_editor(&self.settings.editor);
@@ -288,21 +273,21 @@ impl OxigitApp {
             });
             ui.menu_button("View", |ui| {
                 if let Some(tab) = self.tabs.get_mut(self.active) {
-                    if ui.button("Changes  (Ctrl+1)").clicked() {
+                    if ui.button("Changes  (Ctrl+Shift+G)").clicked() {
                         tab.view = View::Changes;
                         ui.close();
                     }
-                    if ui.button("History  (Ctrl+2)").clicked() {
+                    if ui.button("History  (Ctrl+H)").clicked() {
                         tab.view = View::History;
                         ui.close();
                     }
-                    if ui.button("Terminal  (Ctrl+3)").clicked() {
+                    if ui.button("Terminal  (Ctrl+`)").clicked() {
                         tab.view = View::Terminal;
                         ui.close();
                     }
                     ui.separator();
                 }
-                ui.checkbox(&mut self.settings.show_command_log, "Git commands  (Ctrl+`)");
+                ui.checkbox(&mut self.settings.show_command_log, "Git commands  (Ctrl+L)");
                 if ui.add_enabled(self.last_error.is_some(), egui::Button::new("Last error details…")).clicked() {
                     self.error_window = self.last_error.clone();
                     ui.close();
@@ -1071,8 +1056,100 @@ fn shell_words(args: &[String]) -> String {
     std::iter::once("git".to_string()).chain(args.iter().map(quote)).collect::<Vec<_>>().join(" ")
 }
 
+/// A switch between the main views asked for from the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewKey {
+    Changes,
+    History,
+    Terminal,
+    /// To the terminal, or from it back to the view it was opened from.
+    ToggleTerminal,
+}
+
+/// Takes a view-switching shortcut from the input. Ctrl+`, Ctrl+H and Ctrl+Shift+G use the Control key on
+/// every OS (on macOS Cmd+H hides the app and Cmd+` cycles windows); Ctrl/Cmd+1, 2, 3 work too. A
+/// terminal with the keyboard keeps Ctrl+H, which shells read as Backspace.
+fn view_shortcut(i: &mut egui::InputState, in_terminal: bool) -> Option<ViewKey> {
+    let ctrl = |k| KeyboardShortcut::new(Modifiers::CTRL, k);
+    let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
+    // most specific first: a shortcut without Shift also matches with Shift held
+    if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL | Modifiers::SHIFT, Key::G))
+        || i.consume_shortcut(&cmd(Key::Num1))
+    {
+        return Some(ViewKey::Changes);
+    }
+    if (!in_terminal && i.consume_shortcut(&ctrl(Key::H))) || i.consume_shortcut(&cmd(Key::Num2)) {
+        return Some(ViewKey::History);
+    }
+    if i.consume_shortcut(&cmd(Key::Num3)) {
+        return Some(ViewKey::Terminal);
+    }
+    i.consume_shortcut(&ctrl(Key::Backtick)).then_some(ViewKey::ToggleTerminal)
+}
+
+/// The view after `key`; `before_terminal` is the last view shown other than the terminal.
+fn next_view(view: View, before_terminal: View, key: ViewKey) -> View {
+    match key {
+        ViewKey::Changes => View::Changes,
+        ViewKey::History => View::History,
+        ViewKey::Terminal => View::Terminal,
+        ViewKey::ToggleTerminal if view == View::Terminal => before_terminal,
+        ViewKey::ToggleTerminal => View::Terminal,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{ViewKey, next_view, view_shortcut};
+    use crate::tab::View;
+    use egui::{Key, Modifiers};
+
+    /// Modifiers as the OS reports Control held: on Linux and Windows it is also `command`.
+    fn ctrl(shift: bool) -> Modifiers {
+        Modifiers { ctrl: true, command: !cfg!(target_os = "macos"), shift, ..Default::default() }
+    }
+
+    /// Runs one frame with a key press; returns the shortcut read and whether the key was left for others.
+    fn press(key: Key, modifiers: Modifiers, in_terminal: bool) -> (Option<ViewKey>, bool) {
+        let ctx = egui::Context::default();
+        let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let input = egui::RawInput { events: vec![event], ..Default::default() };
+        let mut got = (None, false);
+        let mut out = ctx.run_ui(input, |ui| {
+            let k = ui.input_mut(|i| view_shortcut(i, in_terminal));
+            let left = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
+            got = (k, left);
+        });
+        out.textures_delta.clear();
+        got
+    }
+
+    #[test]
+    fn view_shortcuts() {
+        for term in [false, true] {
+            assert_eq!(press(Key::Backtick, ctrl(false), term).0, Some(ViewKey::ToggleTerminal), "{term}");
+            assert_eq!(press(Key::G, ctrl(true), term).0, Some(ViewKey::Changes), "{term}");
+            assert_eq!(press(Key::Num1, ctrl(false), term).0, Some(ViewKey::Changes), "{term}");
+            assert_eq!(press(Key::Num2, ctrl(false), term).0, Some(ViewKey::History), "{term}");
+            assert_eq!(press(Key::Num3, ctrl(false), term).0, Some(ViewKey::Terminal), "{term}");
+            assert_eq!(press(Key::H, Modifiers::NONE, term), (None, true), "{term}");
+            assert_eq!(press(Key::G, ctrl(false), term), (None, true), "Ctrl+G stays free: {term}");
+        }
+        assert_eq!(press(Key::H, ctrl(false), false), (Some(ViewKey::History), false));
+        assert_eq!(press(Key::H, ctrl(false), true), (None, true), "a shell reads Ctrl+H as Backspace");
+    }
+
+    #[test]
+    fn ctrl_backtick_toggles_the_terminal() {
+        use ViewKey::*;
+        assert_eq!(next_view(View::History, View::History, ToggleTerminal), View::Terminal);
+        assert_eq!(next_view(View::Terminal, View::History, ToggleTerminal), View::History, "back where it was");
+        assert_eq!(next_view(View::Terminal, View::Merge, ToggleTerminal), View::Merge);
+        assert_eq!(next_view(View::Terminal, View::History, Terminal), View::Terminal, "Ctrl+3 stays");
+        assert_eq!(next_view(View::Terminal, View::History, Changes), View::Changes);
+        assert_eq!(next_view(View::Changes, View::Changes, History), View::History);
+    }
+
     #[test]
     fn shell_words_quotes_what_needs_it() {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();

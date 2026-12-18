@@ -301,6 +301,8 @@ pub struct RepoTab {
     pub snapshot: Option<RepoSnapshot>,
     pub log: Option<LogData>,
     pub view: View,
+    /// The last view shown other than the terminal, where Ctrl+` goes back to.
+    pub view_before_terminal: View,
 
     pub selected_commit: Option<String>,
     pub commit_detail: Option<CommitDetail>,
@@ -360,6 +362,7 @@ impl RepoTab {
             snapshot: None,
             log: None,
             view: View::Changes,
+            view_before_terminal: View::Changes,
             selected_commit: None,
             commit_detail: None,
             compare: None,

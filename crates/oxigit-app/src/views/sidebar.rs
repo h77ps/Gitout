@@ -87,7 +87,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
             egui::Button::selectable(tab.view == View::Terminal, terminal_label)
                 .min_size(egui::vec2(ui.available_width(), 0.0)),
         )
-        .on_hover_text("A shell in this repository's folder  (Ctrl+3)")
+        .on_hover_text("A shell in this repository's folder  (Ctrl+`)")
         .clicked()
     {
         actions.push(Action::ShowView(View::Terminal));

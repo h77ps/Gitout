@@ -24,7 +24,7 @@ warnings`). Before every commit, run the local gates:
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), Terminal mode (typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0 to v0.11.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -141,7 +141,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 - [x] Worktrees: list (branch/lock/prunable), add (new branch, existing, detached), remove (force), lock/unlock, prune, open in a new tab
 - [x] File watcher with live refresh
 - [x] Syntax highlighting in diffs (syntect, can be turned off)
-- [x] Git commands panel (toolbar "Commands" toggle, Ctrl+`, or View menu; saved in settings): every git CLI call with status, duration, time and expandable output. Command lines are shell-quoted so they paste into a terminal; right-click to copy a command or its output, plus Copy all and Clear. Notes that most reads use libgit2 and are not listed.
+- [x] Git commands panel (toolbar "Commands" toggle, Ctrl+L, or View menu; saved in settings): every git CLI call with status, duration, time and expandable output. Command lines are shell-quoted so they paste into a terminal; right-click to copy a command or its output, plus Copy all and Clear. Notes that most reads use libgit2 and are not listed.
 - [x] Sidebar branches: current branch on top, then favorites (star via right-click; saved in settings per repository, keyed by the main worktree so all worktrees share them), then the rest. Seen rendering; the favorite menu not yet clicked.
 - [x] Add worktree, existing branch: an editable field with a local/remote dropdown. A pasted `remote/branch`, or a name that exists only on a remote, is fetched if needed and checked out as a local tracking branch (core integration test).
 - [x] Repository tabs show only the repo name; the branch is in the toolbar and the tab tooltip.
@@ -256,7 +256,7 @@ tab. External tools stay available from context menus.
   pushed commits then a force push, every refusal).
 
 ### Phase 7: Terminal mode
-- [x] Third sidebar mode **Terminal** (Ctrl+3, View menu): a real terminal (`alacritty_terminal` 0.26 engine,
+- [x] Third sidebar mode **Terminal** (Ctrl+` or Ctrl+3, View menu): a real terminal (`alacritty_terminal` 0.26 engine,
   our own egui widget in `terminal/view.rs`) running a shell in the root of the repository, submodule or
   worktree the tab shows. Several terminal tabs per repository (+, X, middle-click, right-click Rename /
   Restart / Close / Close others); they live on the repository tab, so other modes and coming back leave them
@@ -267,7 +267,11 @@ tab. External tools stay available from context menus.
   go to the shell; Ctrl+Shift+C/V copy and paste, ⌘C/⌘V on macOS), bracketed paste, Shift+PageUp/Down and the
   wheel through 10 000 lines of history (arrow keys in full-screen programs), drag/double/triple-click
   selection, menu with Copy / Paste / Select all / Clear scrollback. App shortcuts shells need (Ctrl+W,
-  Ctrl+R, Ctrl+O, F5…) go to the terminal while it has the keyboard; Ctrl+1/2/3 and Ctrl+Tab still switch.
+  Ctrl+R, Ctrl+O, Ctrl+H, F5…) go to the terminal while it has the keyboard; Ctrl+`, Ctrl+Shift+G, Ctrl+1/2/3
+  and Ctrl+Tab still switch.
+- [x] View shortcuts (`view_shortcut`/`next_view` in `app.rs`): Ctrl+Shift+G Changes, Ctrl+H History, Ctrl+`
+  Terminal and back to the view it was opened from; Ctrl/Cmd+1/2/3 as before. They use the Control key on
+  macOS too (Cmd+H hides the app, Cmd+` cycles windows). The Git commands panel moved from Ctrl+` to Ctrl+L.
 - [x] Drawing: 16/256/24-bit colours with dark and light palettes, bold, italic, underline, strikethrough,
   inverse, dim, wide characters, block/beam/underline cursor (hollow when unfocused), "lines back" badge.
 - [x] Tests: shell list parsing and choice, key bytes, colours, runs, paste; real shells started headless
