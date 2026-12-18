@@ -51,6 +51,8 @@ pub struct GitoutApp {
     clone_job: Option<CloneJob>,
     show_settings: bool,
     show_about: bool,
+    /// Asking whether to move git's difftool/mergetool registration from Oxigit to Gitout.
+    old_tools_prompt: bool,
     applied: Option<(bool, f32)>,
     /// Full text of the most recent error that has details.
     last_error: Option<String>,
@@ -59,8 +61,8 @@ pub struct GitoutApp {
 }
 
 impl GitoutApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Vec<PathBuf>) -> Self {
-        let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Vec<PathBuf>, migrated: bool) -> Self {
+        let settings = crate::migrate::load_settings(cc.storage, SETTINGS_KEY);
         crate::theme::install(&cc.egui_ctx);
         let mut app = GitoutApp {
             git_version: gitout_core::git_version().map_err(|e| e.to_string()),
@@ -72,6 +74,7 @@ impl GitoutApp {
             clone_job: None,
             show_settings: false,
             show_about: false,
+            old_tools_prompt: false,
             applied: None,
             last_error: None,
             error_window: None,
@@ -94,7 +97,54 @@ impl GitoutApp {
                 app.active = app.settings.active_tab.min(app.tabs.len().saturating_sub(1));
             }
         }
+        if migrated {
+            app.toast(Toast::info("Oxigit is now Gitout: your settings came along"));
+        }
+        if !app.settings.old_tools_offered && app.git_version.is_ok() {
+            let cli = gitout_core::GitCli::new(std::env::temp_dir());
+            app.old_tools_prompt = gitout_core::gittools::has_old_registration(&cli);
+        }
         app
+    }
+
+    /// Offers once to move git's difftool/mergetool from the old name to Gitout.
+    fn old_tools_ui(&mut self, ctx: &egui::Context) {
+        if !self.old_tools_prompt {
+            return;
+        }
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("old_tools_prompt")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("Oxigit is now Gitout");
+            ui.add_space(4.0);
+            ui.label(
+                "Git is still set up to use Oxigit as its diff and merge tool (git difftool, git mergetool). \
+                 Switch it to Gitout? Where Oxigit was the default tool, Gitout becomes the default.",
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.add(theme::primary_button(ui, "Switch to Gitout")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Not now").on_hover_text("You can register it later in Settings").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        let Some(switch) = answer else { return };
+        self.old_tools_prompt = false;
+        self.settings.old_tools_offered = true;
+        if !switch {
+            return;
+        }
+        let cli = gitout_core::GitCli::new(std::env::temp_dir());
+        let result = std::env::current_exe()
+            .map_err(|e| e.to_string())
+            .and_then(|exe| gitout_core::gittools::replace_old_registration(&cli, &exe).map_err(|e| e.to_string()));
+        match result {
+            Ok(()) => self.toast(Toast::success("Gitout is now git's diff and merge tool")),
+            Err(e) => self.toast(Toast::error(format!("Could not change git's tool settings: {e}"))),
+        }
     }
 
     fn open_repo(&mut self, path: &Path, ctx: &egui::Context, report: bool) {
@@ -1096,6 +1146,7 @@ impl eframe::App for GitoutApp {
         self.about_window(&ctx);
         self.toasts_ui(&ctx);
         self.error_window_ui(&ctx);
+        self.old_tools_ui(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

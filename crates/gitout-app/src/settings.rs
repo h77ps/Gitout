@@ -10,6 +10,8 @@ pub const MAX_RECENT: usize = 15;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Asked once whether to move git's difftool/mergetool from the old name (Oxigit) to Gitout.
+    pub old_tools_offered: bool,
     pub recent: Vec<PathBuf>,
     pub open_tabs: Vec<PathBuf>,
     /// Tabs that stay open (grouped on the left) until unpinned.
@@ -77,6 +79,7 @@ pub fn tool(name: &str) -> Option<String> {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            old_tools_offered: false,
             recent: Vec::new(),
             open_tabs: Vec::new(),
             pinned_tabs: BTreeSet::new(),

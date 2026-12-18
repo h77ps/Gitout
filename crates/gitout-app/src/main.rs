@@ -7,6 +7,7 @@ mod editor;
 mod file_tree;
 mod highlight;
 mod merge_state;
+mod migrate;
 mod settings;
 mod standalone;
 mod tab;
@@ -52,5 +53,7 @@ fn main() -> eframe::Result {
             ),
         ..Default::default()
     };
-    eframe::run_native("Gitout", options, Box::new(move |cc| Ok(Box::new(app::GitoutApp::new(cc, open)))))
+    // Gitout was called Oxigit: its settings come along the first time
+    let migrated = migrate::copy_old_settings("Gitout");
+    eframe::run_native("Gitout", options, Box::new(move |cc| Ok(Box::new(app::GitoutApp::new(cc, open, migrated)))))
 }

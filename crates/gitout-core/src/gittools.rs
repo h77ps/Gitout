@@ -39,6 +39,38 @@ pub fn register_args(exe: &Path, make_default: bool) -> Vec<Vec<String>> {
     v
 }
 
+/// The name the tools were registered under before Gitout was renamed (it was Oxigit).
+pub const OLD_TOOL_NAME: &str = "oxigit";
+
+/// The global git config still registers the tools under the old name.
+pub fn has_old_registration(cli: &GitCli) -> bool {
+    let quiet = cli.quiet();
+    ["difftool", "mergetool"].iter().any(|kind| {
+        let key = format!("{kind}.{OLD_TOOL_NAME}.cmd");
+        quiet.run(&["config", "--global", "--get", &key]).is_ok()
+    })
+}
+
+/// Registers the tools under the new name with `exe`, makes them the default where the old name
+/// was (`diff.tool`, `merge.tool`), and removes the old entries.
+pub fn replace_old_registration(cli: &GitCli, exe: &Path) -> Result<()> {
+    let was_default = |key: &str| {
+        cli.quiet().run(&["config", "--global", "--get", key]).is_ok_and(|o| o.stdout.trim() == OLD_TOOL_NAME)
+    };
+    let (diff_default, merge_default) = (was_default("diff.tool"), was_default("merge.tool"));
+    register(cli, exe, false)?;
+    for (default, key) in [(diff_default, "diff.tool"), (merge_default, "merge.tool")] {
+        if default {
+            cli.run(&["config", "--global", key, TOOL_NAME])?;
+        }
+    }
+    for kind in ["difftool", "mergetool"] {
+        // fails when the section is not there, which is fine
+        let _ = cli.run(&["config", "--global", "--remove-section", &format!("{kind}.{OLD_TOOL_NAME}")]);
+    }
+    Ok(())
+}
+
 /// Runs [`register_args`].
 pub fn register(cli: &GitCli, exe: &Path, make_default: bool) -> Result<()> {
     for args in register_args(exe, make_default) {
