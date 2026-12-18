@@ -73,6 +73,8 @@ pub enum Action {
     CheckSquash(Vec<String>),
     /// Undo the newest commit, keeping its changes staged: checks first, then asks.
     Uncommit(String),
+    /// Open the HEAD history window.
+    ShowReflog,
     /// Undo (or redo) the newest journal entry; `id`, when given, must be that entry.
     Undo {
         redo: bool,
@@ -329,6 +331,9 @@ pub struct RepoTab {
     pub squash_check: Option<SquashCheck>,
     /// What undo and redo would do next (from the worker's journal).
     pub undo_state: crate::worker::UndoState,
+    /// The HEAD history window is open, and what it shows.
+    pub show_reflog: bool,
+    pub reflog: Option<Vec<oxigit_core::model::ReflogEntry>>,
 
     pub selected_change: Option<SelectedChange>,
     pub working_diff: Option<DiffData>,
@@ -385,6 +390,8 @@ impl RepoTab {
             history_filter: String::new(),
             squash_check: None,
             undo_state: Default::default(),
+            show_reflog: false,
+            reflog: None,
             selected_change: None,
             working_diff: None,
             line_selection: BTreeSet::new(),
@@ -424,6 +431,9 @@ impl RepoTab {
             Response::Snapshot(s) => {
                 self.snapshot = Some(*s);
                 self.revalidate_selected_change();
+                if self.show_reflog {
+                    self.send(Request::LoadReflog);
+                }
                 // the working tree or index may have changed under the diff tool
                 if let Some(d) = &self.diff_tool
                     && matches!(d.target, DiffTarget::Unstaged | DiffTarget::Staged)
@@ -508,6 +518,7 @@ impl RepoTab {
             }
             Response::Progress(p) => self.progress = Some(p),
             Response::UndoState(state) => self.undo_state = state,
+            Response::Reflog(log) => self.reflog = Some(log),
             Response::UndoCheck(Ok((entry, plan))) => {
                 if !plan.touches_files && plan.pushed_to.is_empty() {
                     // only refs move, and redo brings them back: no need to ask
@@ -718,6 +729,10 @@ impl RepoTab {
                 }
                 Action::Uncommit(commit) => self.send(Request::CheckUncommit { commit }),
                 Action::Undo { redo, id } => self.send(Request::CheckUndo { redo, id }),
+                Action::ShowReflog => {
+                    self.show_reflog = true;
+                    self.send(Request::LoadReflog);
+                }
                 Action::CheckSquash(commits) => {
                     if commits.len() > 1 {
                         self.send(Request::CheckSquash { commits });

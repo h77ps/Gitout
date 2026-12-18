@@ -24,8 +24,8 @@ warnings`). Before every commit, run the local gates:
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
-3. **Undo (Phase 8):** 8.1 to 8.5 done. Next: 8.6, the reflog viewer. Then click through it (item 2).
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), HEAD history (View menu, its right-click menu, live update after terminal commands), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
+3. **Undo (Phase 8):** all six steps done in code and tests; not yet clicked through (item 2).
 4. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 5. **Release process** (v0.1.0 to v0.11.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -291,7 +291,7 @@ tab. External tools stay available from context menus.
 - [ ] Mouse reporting to programs that ask for it (htop, vim with `mouse=a`), and the terminal's own
   hyperlinks; not done.
 
-### Phase 8: Undo (planned, not started)
+### Phase 8: Undo
 
 Goal: Ctrl+Z, or the toolbar's Undo button, reverses the last thing done in Oxigit (commit, amend, merge,
 rebase, squash, cherry-pick, revert, pull, reset, checkout, discard, branch/tag/stash changes). Before it does
@@ -371,8 +371,13 @@ terminal are not in the journal; for those, see the reflog viewer below.
   `tests/undo.rs`: every op above is checked by `round_trip` (undo, redo, undo again, comparing refs,
   HEAD, index, status, diff, stash list and branch config each time), plus refusals. Mutation checks:
   skipping the file restore fails 7, skipping the stash rebuild fails 2.
-- [ ] 8.6 Reflog viewer (View → "HEAD history"): every place HEAD has been, with "Reset to here" and "Create
-  branch here". This recovers from things done outside Oxigit.
+- [x] 8.6 HEAD history (View → "HEAD history…", `views/reflog.rs`): HEAD's reflog, newest first (500), with
+  `HEAD@{n}`, short id, what moved it ("commit (amend)", "checkout"…), the rest of git's message and the time.
+  Hover shows the commit summary. Right-click: Reset current branch to here…, Create branch here…, Checkout
+  (detached), Show in history, Copy SHA (disabled when the commit was pruned). It reloads with every
+  snapshot, so commands run in the terminal show up. Core `Repo::reflog` (1 test), `split_message`
+  (1 test). The app started and ran on a scratch repository without errors; the window itself was not opened
+  (no input automation).
 
 **Decided (2026-12-18):** the journal is not kept across restarts; no un-push; no snapshots before
 checkouts.

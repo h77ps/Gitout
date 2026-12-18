@@ -5,6 +5,7 @@ pub mod difftool;
 pub mod history;
 pub mod merge;
 pub mod rebase;
+pub mod reflog;
 pub mod repo;
 pub mod sidebar;
 pub mod sxs;

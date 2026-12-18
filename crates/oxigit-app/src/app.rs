@@ -310,6 +310,11 @@ impl OxigitApp {
                             }
                         });
                     });
+                    let reflog_btn = egui::Button::new("HEAD history…");
+                    if ui.add(reflog_btn).on_hover_text("Everywhere HEAD has been (git reflog)").clicked() {
+                        ui.close();
+                        tab.apply(vec![Action::ShowReflog], &ctx, &self.settings);
+                    }
                     if let Some(redo) = undo_action {
                         ui.close();
                         tab.apply(vec![Action::Undo { redo, id: None }], &ctx, &self.settings);
@@ -1048,7 +1053,8 @@ impl eframe::App for OxigitApp {
             }
             let mut settings = self.settings.clone();
             let tab = &mut self.tabs[self.active];
-            let actions = views::repo::show(ui, tab, &mut settings);
+            let mut actions = views::repo::show(ui, tab, &mut settings);
+            views::reflog::window(&ctx, tab, &mut actions);
             let options_changed = settings.worker_options() != self.settings.worker_options();
             if settings != self.settings {
                 self.settings = settings.clone();

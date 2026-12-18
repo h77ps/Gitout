@@ -454,6 +454,21 @@ pub struct TodoItem {
     pub message: Option<String>,
 }
 
+/// One move of a ref, from its reflog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReflogEntry {
+    /// Where the ref pointed after the move.
+    pub id: String,
+    /// What moved it, as git wrote it ("commit: Fix", "checkout: moving from a to b").
+    pub message: String,
+    /// Seconds since the Unix epoch.
+    pub time: i64,
+    /// Summary of the commit at `id`.
+    pub summary: String,
+    /// The commit is still in the repository (not pruned).
+    pub exists: bool,
+}
+
 /// The newest commit, which can be uncommitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UncommitPlan {

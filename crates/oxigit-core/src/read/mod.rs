@@ -1,6 +1,7 @@
 mod compare;
 mod diff;
 mod log;
+mod reflog;
 mod refs;
 mod squash;
 mod status;

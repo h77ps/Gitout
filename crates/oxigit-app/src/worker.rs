@@ -44,6 +44,8 @@ pub enum Request {
         redo: bool,
         id: Option<u64>,
     },
+    /// HEAD's reflog, for the HEAD history window.
+    LoadReflog,
     /// Can `commit` be uncommitted? (`Repo::uncommit_check`)
     CheckUncommit {
         commit: String,
@@ -229,6 +231,7 @@ pub enum Response {
     },
     /// The journal after an op: what undo and redo would do next, and the undo labels, newest first.
     UndoState(UndoState),
+    Reflog(Vec<oxigit_core::model::ReflogEntry>),
     /// The entry to undo or redo and what that will do, or why it can't be done.
     UndoCheck(Result<(Box<UndoEntry>, UndoPlan), String>),
     Command(CommandRecord),
@@ -387,6 +390,10 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     let result = repo.squash_check(&commits).map(|plan| plan.pushed_to);
                     send(Response::SquashCheck { commits, result });
                 }
+                Request::LoadReflog => match repo.reflog("HEAD", crate::views::reflog::LIMIT) {
+                    Ok(log) => send(Response::Reflog(log)),
+                    Err(e) => send(Response::Error(e.to_string())),
+                },
                 Request::CheckUndo { redo, id } => send(Response::UndoCheck(check_undo(&repo, &journal, redo, id))),
                 Request::CheckUncommit { commit } => send(Response::UncommitCheck(repo.uncommit_check(&commit))),
                 Request::LoadConflict { path } => {
