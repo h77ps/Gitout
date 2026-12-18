@@ -26,7 +26,7 @@ warnings`). Before every commit, run the local gates:
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, branch order by recent use, sidebar Collapse all / Expand all, branch multi-select (Ctrl/Shift+click) and Delete N branches, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), HEAD history (View menu, its right-click menu, live update after terminal commands), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
 3. **Undo (Phase 8):** all six steps done in code and tests; not yet clicked through (item 2).
-4. **Rename to Gitout (Phase 9):** 9.1 to 9.4 done. Left: 9.5 (rename the GitHub repository; ask first),
+4. **Rename to Gitout (Phase 9):** 9.1 to 9.5 done. Left:
    9.6 (release), 9.7 (check an upgrade on each OS). The local folder is still `oxigit`.
 5. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 6. **Release process** (v0.1.0 to v0.12.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
@@ -445,7 +445,7 @@ Steps (each a commit; gates after each):
   `rename_tools`, and a one-time "Oxigit is now Gitout" prompt (`Settings::old_tools_offered`) that runs core
   `gittools::replace_old_registration` (2 core tests with a scratch global config). `install.sh` removes an
   old `~/.local` Oxigit install (tried with a scratch PREFIX). Release scripts are renamed but not yet run.
-- [ ] 9.5 Repository (ask first, outward-facing): rename the GitHub repository `Oxigit` → `Gitout` (GitHub
+- [x] 9.5 Repository (done by Alex before 2026-12-18; `origin` is `h77ps/Gitout`, local folder still `oxigit`) (ask first, outward-facing): rename the GitHub repository `Oxigit` → `Gitout` (GitHub
   redirects the old URLs; update `origin`), optionally the local folder (Claude's project memory is keyed to
   the folder path and would need moving).
 - [ ] 9.6 Release: next minor version, release notes saying it was renamed and that settings and git tool
