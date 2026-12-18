@@ -29,7 +29,7 @@ warnings`). Before every commit, run the local gates:
 4. **Rename to Gitout (Phase 9):** 9.1 to 9.5 done. Left:
    9.6 (release), 9.7 (check an upgrade on each OS). The local folder is still `oxigit`.
 5. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
-6. **Release process** (v0.1.0 to v0.12.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
+6. **Release process** (v0.1.0 to v0.13.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
    line), runs fmt/clippy/tests, builds Linux + Windows into `dist/` with `scripts/release.sh`, checks the
    archives and checksums, then commits "Release X.Y.Z" and tags `vX.Y.Z`. It refuses a dirty tree, an existing
