@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- Gitout icon, small sizes (16 to 48 px): the same mark kept inside a full-size tile, with heavier strokes. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3A2F9E"/>
+      <stop offset="1" stop-color="#0C8C93"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" rx="104" fill="url(#bg)"/>
+  <line x1="136" y1="118" x2="136" y2="390" stroke="#fff" stroke-width="56" stroke-linecap="round"/>
+  <circle cx="136" cy="118" r="50" fill="#fff"/>
+  <path d="M136 390 C 136 300, 200 256, 290 256 L 420 256" fill="none" stroke="#FFB627" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M370 172 L 450 256 L 370 340" fill="none" stroke="#FFB627" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="136" cy="390" r="54" fill="#FFB627"/>
+  <circle cx="136" cy="390" r="20" fill="#fff"/>
+</svg>

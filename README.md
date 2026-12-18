@@ -8,13 +8,66 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 
 ## Features
 
-- Working copy: stage, unstage and discard by file, hunk or line; commit, amend, sign-off
-- History with a commit graph, search, commit details and diffs; multi-select to cherry-pick
-- Branches, remotes, tags, stashes and worktrees in one sidebar
-- Merge (ff / no-ff / squash) with conflict resolution, rebase, interactive rebase editor
-- Reset, revert, cherry-pick, compare any ref with HEAD
-- Fetch, pull and push with a credentials prompt; live refresh when the repository changes on disk
-- External diff and merge tools, command log of every git call
+**Everyday work**
+- Open, clone or init repositories, each in its own tab (pin tabs, drag to reorder); live refresh when the
+  repository changes on disk, including from a terminal
+- Changes as a list or a folder tree; stage, unstage and discard by file, hunk or single line
+- Commit, amend and sign-off (signing follows your git config); **uncommit** the last commit, its changes back
+  as staged files
+- History with a commit graph, search by message, author or SHA, commit details and diffs, and an option to
+  hide remote branches
+- Diffs unified or side by side, with syntax highlighting
+
+**Branches and the sidebar**
+- Branches, remotes, tags, stashes, worktrees and submodules in one sidebar, with a filter and
+  **Collapse all / Expand all**
+- The current branch first, then favorites, then the rest **most recently used first**
+- Pick several branches with Ctrl/Cmd+click or Shift+click and delete them at once
+- Create, check out (a dirty tree offers to stash or carry the changes), rename, delete, set upstream; check
+  out remote branches as tracking branches
+- Compare any branch, tag or commit with HEAD: commits ahead and behind, and the diff
+
+**History editing**
+- Merge (fast-forward, no-ff, ff-only, squash), rebase with autostash, and an interactive rebase editor
+  (drag to reorder, reword, squash, fixup, drop, edit)
+- Squash a run of your commits into one, cherry-pick one or many, revert (merges too), reset soft / mixed / hard
+- Conflicts: take ours or theirs per file, or resolve in the built-in three-way merge tool or your own; an
+  in-progress banner with continue, skip and abort
+
+**Undo**
+- **Undo and redo** (toolbar, Ctrl+Z / Ctrl+Shift+Z, or the Undo button on each message) for commits,
+  amends, merges, rebases, squashes, cherry-picks, reverts, pulls, resets, checkouts, branch and tag changes,
+  stashes and discards. Discarded files come back too: Oxigit saves a copy before anything that throws work
+  away
+- Undo checks first and refuses, saying why, when something has changed since, so it never drops later work
+- **HEAD history** (git's reflog): every place HEAD has been, to reset to or branch from any of them
+
+**Remotes and more**
+- Fetch, pull (merge or rebase) and push, with force-with-lease or force offered when a push is refused; a
+  credentials prompt for HTTPS and SSH
+- Stashes (with message, untracked files, keep index), tags (lightweight and annotated), remotes, worktrees
+  (add, remove, lock, prune, open in a tab) and submodules (add, remove, update, update to latest)
+- A built-in **terminal** in the repository's folder, with several tabs and your choice of shell
+- Built-in side-by-side diff and three-way merge tools, also usable as git's `difftool` and `mergetool`, or
+  your own external tools
+- A panel listing every git command Oxigit ran, with its output; open the folder in your editor or IDE
+- Dark and light themes, zoom
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+Shift+G / Ctrl+H / Ctrl+\` | Changes / History / Terminal (Ctrl+\` again goes back) |
+| Ctrl+1 / Ctrl+2 / Ctrl+3 | Changes / History / Terminal |
+| Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) | Undo / redo |
+| Ctrl+Enter | Commit |
+| F5 or Ctrl+R | Refresh |
+| Ctrl+O / Ctrl+W / Ctrl+Tab | Open repository / close tab / next tab |
+| Ctrl+L | Git commands panel |
+| Ctrl+Shift+E | Open the folder in your editor |
+
+On macOS use Cmd for Ctrl, except in the three view keys at the top, which use the Control key (Cmd+H and
+Cmd+\` belong to macOS).
 
 ## Requirements
 
@@ -26,7 +79,7 @@ Download the archive for your platform and unpack it.
 
 **Linux:** run `./oxigit`, or install it for your user with
 `./install.sh` (copies the binary, icon and menu entry into `~/.local`).
-The release binary is built on Fedora 45 and needs glibc 2.44 or newer; on older distributions, build from source.
+Release binaries are built on Ubuntu 22.04 and need glibc 2.35 or newer; on older distributions, build from source.
 
 **Windows:** unzip and run `oxigit.exe`. It is not code-signed, so SmartScreen may ask for confirmation the
 first time.
