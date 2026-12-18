@@ -1429,6 +1429,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "gitout"
+version = "0.12.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "crossbeam-channel",
+ "directories",
+ "eframe",
+ "egui",
+ "egui-phosphor",
+ "egui_extras",
+ "gitout-core",
+ "notify-debouncer-mini",
+ "rfd",
+ "serde",
+ "serde_json",
+ "similar",
+ "syntect",
+ "tempfile",
+ "tracing",
+ "winresource",
+]
+
+[[package]]
+name = "gitout-core"
+version = "0.12.0"
+dependencies = [
+ "git2",
+ "serde",
+ "similar",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2707,41 +2742,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9940e65afd456f5d960fb31337ddc19f3ab0d29683527145bde9b68d6a1cf17f"
 dependencies = [
  "ttf-parser",
-]
-
-[[package]]
-name = "oxigit"
-version = "0.12.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "crossbeam-channel",
- "directories",
- "eframe",
- "egui",
- "egui-phosphor",
- "egui_extras",
- "notify-debouncer-mini",
- "oxigit-core",
- "rfd",
- "serde",
- "serde_json",
- "similar",
- "syntect",
- "tempfile",
- "tracing",
- "winresource",
-]
-
-[[package]]
-name = "oxigit-core"
-version = "0.12.0"
-dependencies = [
- "git2",
- "serde",
- "similar",
- "tempfile",
- "thiserror 2.0.21",
 ]
 
 [[package]]

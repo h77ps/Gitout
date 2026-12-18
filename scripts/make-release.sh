@@ -86,10 +86,10 @@ step() { echo; echo "== $* =="; }
 step "Version $next"
 bumped=1
 sed -i "0,/^version = \"$current\"/s//version = \"$next\"/" Cargo.toml
-sed -i "0,/^version = \"$current\"/s//version = \"$next\"/" crates/oxigit-core/Cargo.toml
-sed -i "s/^oxigit-core = { version = \"$current\"/oxigit-core = { version = \"$next\"/" crates/oxigit-app/Cargo.toml
+sed -i "0,/^version = \"$current\"/s//version = \"$next\"/" crates/gitout-core/Cargo.toml
+sed -i "s/^gitout-core = { version = \"$current\"/gitout-core = { version = \"$next\"/" crates/gitout-app/Cargo.toml
 cargo update --workspace --quiet
-for f in Cargo.toml crates/oxigit-core/Cargo.toml crates/oxigit-app/Cargo.toml; do
+for f in Cargo.toml crates/gitout-core/Cargo.toml crates/gitout-app/Cargo.toml; do
     grep -q "\"$next\"" "$f" || fail "the version in $f was not updated"
 done
 # PLAN.md notes which releases were made
@@ -109,14 +109,14 @@ archives=()
 if [ -n "$archives_too" ]; then
     step "Archives"
     scripts/release.sh
-    archives=(dist/oxigit-"$next"-*)
+    archives=(dist/gitout-"$next"-*)
     [ -e "${archives[0]}" ] || fail "no archives for $next in dist/"
     (cd dist && sha256sum --check --ignore-missing --quiet SHA256SUMS.txt) || fail "checksums in dist/SHA256SUMS.txt do not match"
     # (list first, then search: piping into grep -q can end the listing early, which pipefail counts as a failure)
     for a in "${archives[@]}"; do
         case $a in
-            *.tar.gz) listing=$(tar -tzf "$a") && grep -q '/oxigit$' <<<"$listing" || fail "$a has no oxigit binary" ;;
-            *.zip) listing=$(unzip -Z1 "$a") && grep -q '/oxigit.exe$' <<<"$listing" || fail "$a has no oxigit.exe" ;;
+            *.tar.gz) listing=$(tar -tzf "$a") && grep -q '/gitout$' <<<"$listing" || fail "$a has no gitout binary" ;;
+            *.zip) listing=$(unzip -Z1 "$a") && grep -q '/gitout.exe$' <<<"$listing" || fail "$a has no gitout.exe" ;;
         esac
     done
 fi

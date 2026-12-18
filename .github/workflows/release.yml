@@ -111,23 +111,23 @@ jobs:
         env:
           SKIP_NOTICES_CHECK: 1
         run: scripts/release.sh linux windows
-      - name: Check oxigit.exe needs only DLLs that come with Windows
+      - name: Check gitout.exe needs only DLLs that come with Windows
         run: |
           dir=$(mktemp -d)
-          unzip -q dist/oxigit-*-x86_64-windows.zip -d "$dir"
-          dlls=$(x86_64-w64-mingw32-objdump -p "$dir"/*/oxigit.exe | sed -n 's/.*DLL Name: //p' | sort -fu)
+          unzip -q dist/gitout-*-x86_64-windows.zip -d "$dir"
+          dlls=$(x86_64-w64-mingw32-objdump -p "$dir"/*/gitout.exe | sed -n 's/.*DLL Name: //p' | sort -fu)
           echo "$dlls"
           system='^(api-ms-win-.*|advapi32|bcrypt|bcryptprimitives|combase|comctl32|comdlg32|crypt32|dwmapi|dwrite|dxgi|gdi32|imm32|kernel32|msvcrt|ntdll|ole32|oleaut32|opengl32|propsys|rpcrt4|secur32|setupapi|shell32|shlwapi|uiautomationcore|user32|userenv|uxtheme|version|winmm|ws2_32)\.dll$'
           if other=$(echo "$dlls" | grep -viE "$system"); then
-            echo "::error::oxigit.exe needs DLLs that do not come with Windows: $other"
+            echo "::error::gitout.exe needs DLLs that do not come with Windows: $other"
             exit 1
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: linux-windows
           path: |
-            dist/oxigit-*.tar.gz
-            dist/oxigit-*.zip
+            dist/gitout-*.tar.gz
+            dist/gitout-*.zip
           if-no-files-found: error
 
   macos:
@@ -146,7 +146,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: dist/oxigit-*-macos-universal.zip
+          path: dist/gitout-*-macos-universal.zip
           if-no-files-found: error
 
   publish:
@@ -164,7 +164,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum oxigit-* > SHA256SUMS.txt
+          sha256sum gitout-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Create the GitHub release
         env:
@@ -173,6 +173,6 @@ jobs:
         run: |
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Oxigit ${TAG#v}" \
+            --title "Gitout ${TAG#v}" \
             --verify-tag \
             --generate-notes

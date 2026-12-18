@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/oxigit-core", "crates/oxigit-app"]
+members = ["crates/gitout-core", "crates/gitout-app"]
 
 [workspace.package]
 version = "0.12.0"

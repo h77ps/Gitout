@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Oxigit</string>
-    <key>CFBundleDisplayName</key><string>Oxigit</string>
-    <key>CFBundleIdentifier</key><string>org.oxigit.Oxigit</string>
-    <key>CFBundleExecutable</key><string>oxigit</string>
-    <key>CFBundleIconFile</key><string>oxigit</string>
+    <key>CFBundleName</key><string>Gitout</string>
+    <key>CFBundleDisplayName</key><string>Gitout</string>
+    <key>CFBundleIdentifier</key><string>org.gitout.Gitout</string>
+    <key>CFBundleExecutable</key><string>gitout</string>
+    <key>CFBundleIconFile</key><string>gitout</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>@VERSION@</string>
     <key>CFBundleShortVersionString</key><string>@VERSION@</string>

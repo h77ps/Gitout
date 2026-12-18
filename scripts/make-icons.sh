@@ -5,7 +5,7 @@
 # Needs ImageMagick 7 (`magick`) with SVG support through librsvg.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out=${1:-crates/oxigit-app/assets}
+out=${1:-crates/gitout-app/assets}
 large=packaging/icon/gitout.svg
 small=packaging/icon/gitout-small.svg
 command -v magick >/dev/null || { echo "make-icons: ImageMagick 7 (magick) is required" >&2; exit 1; }

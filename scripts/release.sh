@@ -16,20 +16,20 @@ docs=(README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md)
 # and a fresh machine's cargo cache does not hold every crate's license files.
 if [ -z "${SKIP_NOTICES_CHECK:-}" ]; then
     scripts/third_party_notices.py >/dev/null 2>&1
-    if ! git diff --quiet -- THIRD_PARTY_NOTICES.md crates/oxigit-app/assets/third_party.txt; then
+    if ! git diff --quiet -- THIRD_PARTY_NOTICES.md crates/gitout-app/assets/third_party.txt; then
         echo "THIRD_PARTY_NOTICES.md was out of date and has been regenerated: commit it, then rerun." >&2
         exit 1
     fi
 fi
 
 build_linux() {
-    cargo build --release --locked -p oxigit
-    local name="oxigit-$version-x86_64-linux"
+    cargo build --release --locked -p gitout
+    local name="gitout-$version-x86_64-linux"
     local stage="$dist/$name"
     rm -rf "$stage" && mkdir -p "$stage"
-    cp target/release/oxigit "$stage/"
-    cp crates/oxigit-app/assets/icon.png "$stage/oxigit.png"
-    cp packaging/linux/oxigit.desktop packaging/linux/install.sh "${docs[@]}" "$stage/"
+    cp target/release/gitout "$stage/"
+    cp crates/gitout-app/assets/icon.png "$stage/gitout.png"
+    cp packaging/linux/gitout.desktop packaging/linux/install.sh "${docs[@]}" "$stage/"
     tar -C "$dist" -czf "$dist/$name.tar.gz" "$name"
     rm -rf "$stage"
     echo "built $dist/$name.tar.gz"
@@ -42,11 +42,11 @@ build_windows() {
         return 1
     fi
     rustup target add x86_64-pc-windows-gnu >/dev/null
-    cargo build --release --locked -p oxigit --target x86_64-pc-windows-gnu
-    local name="oxigit-$version-x86_64-windows"
+    cargo build --release --locked -p gitout --target x86_64-pc-windows-gnu
+    local name="gitout-$version-x86_64-windows"
     local stage="$dist/$name"
     rm -rf "$stage" && mkdir -p "$stage"
-    cp target/x86_64-pc-windows-gnu/release/oxigit.exe "$stage/"
+    cp target/x86_64-pc-windows-gnu/release/gitout.exe "$stage/"
     cp "${docs[@]}" "$stage/"
     rm -f "$dist/$name.zip"
     (cd "$dist" && zip -qr "$name.zip" "$name")
@@ -63,6 +63,6 @@ for t in "${targets[@]}"; do
     esac
 done
 # Checksums for every archive of this version in dist/ (rerun after copying in the macOS zip).
-(cd "$dist" && shopt -s nullglob && files=(oxigit-"$version"-*.tar.gz oxigit-"$version"-*.zip) \
+(cd "$dist" && shopt -s nullglob && files=(gitout-"$version"-*.tar.gz gitout-"$version"-*.zip) \
     && [ ${#files[@]} -gt 0 ] && sha256sum "${files[@]}" > SHA256SUMS.txt && echo "wrote $dist/SHA256SUMS.txt")
 exit $status

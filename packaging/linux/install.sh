@@ -1,13 +1,13 @@
 #!/bin/sh
-# Installs Oxigit for the current user into ~/.local (no root needed).
-# Uninstall: rm ~/.local/bin/oxigit ~/.local/share/applications/oxigit.desktop ~/.local/share/icons/hicolor/512x512/apps/oxigit.png
+# Installs Gitout for the current user into ~/.local (no root needed).
+# Uninstall: rm ~/.local/bin/gitout ~/.local/share/applications/gitout.desktop ~/.local/share/icons/hicolor/512x512/apps/gitout.png
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 prefix=${PREFIX:-$HOME/.local}
-install -Dm755 "$here/oxigit" "$prefix/bin/oxigit"
-install -Dm644 "$here/oxigit.png" "$prefix/share/icons/hicolor/512x512/apps/oxigit.png"
-sed "s|^Exec=oxigit|Exec=$prefix/bin/oxigit|" "$here/oxigit.desktop" > "$here/.oxigit.desktop.tmp"
-install -Dm644 "$here/.oxigit.desktop.tmp" "$prefix/share/applications/oxigit.desktop"
-rm -f "$here/.oxigit.desktop.tmp"
+install -Dm755 "$here/gitout" "$prefix/bin/gitout"
+install -Dm644 "$here/gitout.png" "$prefix/share/icons/hicolor/512x512/apps/gitout.png"
+sed "s|^Exec=gitout|Exec=$prefix/bin/gitout|" "$here/gitout.desktop" > "$here/.gitout.desktop.tmp"
+install -Dm644 "$here/.gitout.desktop.tmp" "$prefix/share/applications/gitout.desktop"
+rm -f "$here/.gitout.desktop.tmp"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$prefix/share/applications" || true
-echo "Installed to $prefix/bin/oxigit"
+echo "Installed to $prefix/bin/gitout"

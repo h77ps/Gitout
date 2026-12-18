@@ -35,7 +35,7 @@ Try:
     branch in the new worktree. Open the worktree in a new tab from the sidebar.
   - The toolbar's editor button (Ctrl+Shift+E) opens the repo in VS Code, or the editor set in
     Settings → Editor / IDE.
-  - Commands (toolbar, or Ctrl+`): every git command Oxigit ran, with output.
+  - Commands (toolbar, or Ctrl+`): every git command Gitout ran, with output.
   - Make the window narrow: toolbar labels collapse to icons instead of overlapping the branch.
 EOF2
 launch app
