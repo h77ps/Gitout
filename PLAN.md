@@ -33,8 +33,12 @@ warnings`). Before every commit, run the local gates:
    tag, or no commits since the last tag. **Publishing:** `git push origin HEAD vX.Y.Z` runs
    `.github/workflows/release.yml`: Linux (Ubuntu 22.04, so glibc 2.35+) and Windows (MinGW cross-build, DLL
    check) via `scripts/release.sh`, macOS universal via `scripts/release-macos.sh` on a GitHub Mac, then a
-   GitHub release with all archives and `SHA256SUMS.txt`. Run it by hand from the Actions tab to get the
-   archives without publishing. Not yet run on GitHub.
+   GitHub release with all archives and `SHA256SUMS.txt`. **Releasing from GitHub:** Actions > Release > Run
+   workflow, pick minor/patch/major or type a version: a `prepare` job runs `make-release.sh --no-archives` on
+   master, pushes the commit and tag, and the same run builds and publishes (a tag pushed by a workflow starts
+   no other run). "build only" makes the archives as run artifacts and publishes nothing. v0.10.0 was the first
+   tag pushed with the workflow; the Run workflow release is not yet tried on GitHub (branch protection on
+   master would block its push).
 
 ## Context
 The goal is a native desktop Git client for Windows, Linux and macOS. It should cover a developer's everyday

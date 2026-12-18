@@ -2,11 +2,12 @@
 # Makes a release in one go: bumps the version, runs the checks, builds the archives into dist/,
 # verifies them, then commits and tags.
 #
-# Usage: scripts/make-release.sh [minor|patch|major|X.Y.Z] [--dry-run] [--allow-empty]
+# Usage: scripts/make-release.sh [minor|patch|major|X.Y.Z] [--dry-run] [--allow-empty] [--no-archives]
 #   minor (the default), patch, major   bump that part of the current version
 #   X.Y.Z                               use exactly this version
 #   --dry-run                           check and show what would happen; change nothing
 #   --allow-empty                       release even if nothing was committed since the last tag
+#   --no-archives                       skip building dist/ (the GitHub release workflow builds them)
 #
 # The working tree must be clean. If a check or the build fails, nothing is committed or tagged;
 # the version bump is left in the working tree (undo it with: git checkout -- .).
@@ -16,17 +17,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
 bump=minor
 dry_run=
 allow_empty=
+archives_too=1
 for arg in "$@"; do
     case $arg in
         --dry-run) dry_run=1 ;;
         --allow-empty) allow_empty=1 ;;
+        --no-archives) archives_too= ;;
         -h | --help) usage ;;
         major | minor | patch) bump=$arg ;;
         [0-9]*.[0-9]*.[0-9]*) bump=$arg ;;
@@ -102,18 +105,21 @@ cargo clippy --workspace --all-targets --quiet -- -D warnings
 cargo test --workspace --quiet
 
 # --- archives ---
-step "Archives"
-scripts/release.sh
-archives=(dist/oxigit-"$next"-*)
-[ -e "${archives[0]}" ] || fail "no archives for $next in dist/"
-(cd dist && sha256sum --check --ignore-missing --quiet SHA256SUMS.txt) || fail "checksums in dist/SHA256SUMS.txt do not match"
-# (list first, then search: piping into grep -q can end the listing early, which pipefail counts as a failure)
-for a in "${archives[@]}"; do
-    case $a in
-        *.tar.gz) listing=$(tar -tzf "$a") && grep -q '/oxigit$' <<<"$listing" || fail "$a has no oxigit binary" ;;
-        *.zip) listing=$(unzip -Z1 "$a") && grep -q '/oxigit.exe$' <<<"$listing" || fail "$a has no oxigit.exe" ;;
-    esac
-done
+archives=()
+if [ -n "$archives_too" ]; then
+    step "Archives"
+    scripts/release.sh
+    archives=(dist/oxigit-"$next"-*)
+    [ -e "${archives[0]}" ] || fail "no archives for $next in dist/"
+    (cd dist && sha256sum --check --ignore-missing --quiet SHA256SUMS.txt) || fail "checksums in dist/SHA256SUMS.txt do not match"
+    # (list first, then search: piping into grep -q can end the listing early, which pipefail counts as a failure)
+    for a in "${archives[@]}"; do
+        case $a in
+            *.tar.gz) listing=$(tar -tzf "$a") && grep -q '/oxigit$' <<<"$listing" || fail "$a has no oxigit binary" ;;
+            *.zip) listing=$(unzip -Z1 "$a") && grep -q '/oxigit.exe$' <<<"$listing" || fail "$a has no oxigit.exe" ;;
+        esac
+    done
+fi
 
 # --- commit and tag ---
 step "Commit and tag"
@@ -124,7 +130,7 @@ trap - ERR
 
 echo
 echo "Released $next ($(git rev-parse --short HEAD), tag $tag):"
-for a in "${archives[@]}"; do
+for a in "${archives[@]+"${archives[@]}"}"; do
     printf '  %s  %s\n' "$(du -h "$a" | cut -f1)" "$a"
 done
 echo "To publish: git push origin HEAD $tag"
