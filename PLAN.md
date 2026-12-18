@@ -24,7 +24,7 @@ warnings`). Before every commit, run the local gates:
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, Terminal mode (typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), Terminal mode (typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0 to v0.9.0 done on 2026-12-17): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -241,6 +241,14 @@ tab. External tools stay available from context menus.
   sides changed (switching with unsaved edits asks "Discard and open …"), and once the open file is resolved a
   "Next: …" button opens the next one. The merge banner's button becomes a "Resolve in merge tool" menu when
   several files can be merged. (Each file in Changes → Conflicts already had Resolve…, double-click and a menu.)
+- [x] Squash: with 2+ commits selected in history, "Squash N commits…" (right-click menu and the selection
+  bar) opens a dialog whose message starts as the commits' messages, oldest first, a blank line apart. Allowed
+  only for an unbroken run on the checked-out branch, no merge in or after it, nothing already on a remote or on
+  another local branch, all authored by you (`user.email`), no merge/rebase in progress; otherwise the item is
+  disabled with the reason. Core `Repo::squash_check` + `Op::Squash`: one `commit-tree` with the newest commit's
+  tree and the oldest's author, then `reset --soft` (run ends at the tip) or `rebase --autostash --onto` (later
+  commits replayed; cannot conflict). 7 core tests (tip, middle with uncommitted work, author, staged changes,
+  every refusal).
 
 ### Phase 7: Terminal mode
 - [x] Third sidebar mode **Terminal** (Ctrl+3, View menu): a real terminal (`alacritty_terminal` 0.26 engine,

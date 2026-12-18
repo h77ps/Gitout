@@ -33,6 +33,10 @@ pub enum Request {
         base: String,
         other: String,
     },
+    /// Can these commits be squashed? (`Repo::squash_check`)
+    CheckSquash {
+        commits: Vec<String>,
+    },
     /// Load the three versions of a conflicted file for the built-in merge tool.
     LoadConflict {
         path: String,
@@ -173,15 +177,40 @@ pub struct CompareData {
 pub enum Response {
     Snapshot(Box<RepoSnapshot>),
     Log(Box<LogData>),
-    Commit { info: Box<CommitInfo>, files: Vec<DiffData> },
-    WorkingDiff { path: String, staged: bool, diff: Option<DiffData> },
-    FileTool { target: DiffTarget, path: String, data: Result<Box<FileToolData>, String> },
-    MergeTool { path: String, data: Result<Box<MergeToolData>, String> },
-    RebaseTodo { base: Option<String>, items: Vec<TodoItem> },
+    Commit {
+        info: Box<CommitInfo>,
+        files: Vec<DiffData>,
+    },
+    WorkingDiff {
+        path: String,
+        staged: bool,
+        diff: Option<DiffData>,
+    },
+    FileTool {
+        target: DiffTarget,
+        path: String,
+        data: Result<Box<FileToolData>, String>,
+    },
+    MergeTool {
+        path: String,
+        data: Result<Box<MergeToolData>, String>,
+    },
+    RebaseTodo {
+        base: Option<String>,
+        items: Vec<TodoItem>,
+    },
     Compare(Box<CompareData>),
+    /// Whether `commits` can be squashed, and why not.
+    SquashCheck {
+        commits: Vec<String>,
+        result: Result<(), String>,
+    },
     OpStarted(String),
     Progress(String),
-    OpFinished { op: Op, result: Result<String, String> },
+    OpFinished {
+        op: Op,
+        result: Result<String, String>,
+    },
     Command(CommandRecord),
     Error(String),
 }
@@ -298,6 +327,10 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     }))),
                     Err(e) => send(Response::Error(e.to_string())),
                 },
+                Request::CheckSquash { commits } => {
+                    let result = repo.squash_check(&commits).map(|_| ());
+                    send(Response::SquashCheck { commits, result });
+                }
                 Request::LoadConflict { path } => {
                     let data = repo
                         .conflict_versions(&path)

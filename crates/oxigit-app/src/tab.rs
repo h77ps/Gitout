@@ -69,6 +69,8 @@ pub enum Action {
     Refresh,
     /// Load more history.
     LoadMore,
+    /// Ask whether these commits (oldest first) can be squashed.
+    CheckSquash(Vec<String>),
     /// Scroll the history table to the selected commit.
     ScrollToSelected,
     /// Open a path (e.g. a worktree) in a new tab.
@@ -307,6 +309,8 @@ pub struct RepoTab {
     pub picked: BTreeSet<String>,
     pub scroll_to_selected: bool,
     pub history_filter: String,
+    /// Whether the commits picked in history (oldest first) can be squashed; `Err` says why not.
+    pub squash_check: Option<(Vec<String>, Result<(), String>)>,
 
     pub selected_change: Option<SelectedChange>,
     pub working_diff: Option<DiffData>,
@@ -360,6 +364,7 @@ impl RepoTab {
             picked: BTreeSet::new(),
             scroll_to_selected: false,
             history_filter: String::new(),
+            squash_check: None,
             selected_change: None,
             working_diff: None,
             line_selection: BTreeSet::new(),
@@ -415,9 +420,20 @@ impl RepoTab {
                     self.commit_detail = None;
                 }
                 self.log = Some(*l);
+                // the branch may have moved or been pushed: check the picked commits again
+                if self.picked.len() > 1
+                    && let Some(log) = &self.log
+                {
+                    let ids: Vec<String> = log.commits.iter().map(|c| c.id.clone()).collect();
+                    let commits = crate::util::oldest_first(&ids, &self.picked);
+                    if commits.len() > 1 {
+                        self.send(Request::CheckSquash { commits });
+                    }
+                }
                 // A refresh may have moved HEAD or the compared ref.
                 self.reload_compare();
             }
+            Response::SquashCheck { commits, result } => self.squash_check = Some((commits, result)),
             Response::Compare(d) => {
                 if let Some(c) = self.compare.as_mut() {
                     c.accept(*d);
@@ -473,6 +489,11 @@ impl RepoTab {
                             if let Some(m) = self.merge_tool.take() {
                                 self.view = m.back;
                             }
+                        }
+                        if let Op::Squash { commits, .. } = &op {
+                            self.toasts.push(Toast::success(format!("Squashed {} commits into one", commits.len())));
+                            self.picked.clear();
+                            self.squash_check = None;
                         }
                         if matches!(op, Op::Commit { .. }) {
                             self.commit_msg.clear();
@@ -631,6 +652,11 @@ impl RepoTab {
                     o.log_limit = self.log_limit;
                     self.send(Request::SetOptions(o));
                     self.send(Request::Refresh);
+                }
+                Action::CheckSquash(commits) => {
+                    if commits.len() > 1 {
+                        self.send(Request::CheckSquash { commits });
+                    }
                 }
                 Action::LoadMore => {
                     self.log_limit += settings.log_limit.max(1000);

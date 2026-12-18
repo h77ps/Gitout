@@ -453,3 +453,16 @@ pub struct TodoItem {
     /// New message for reword/squash; `None` keeps git's default.
     pub message: Option<String>,
 }
+
+/// A run of commits on the current branch that can be squashed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SquashPlan {
+    /// The oldest selected commit (its author goes on the squashed commit).
+    pub oldest: String,
+    /// The newest selected commit (its files are the squashed commit's).
+    pub newest: String,
+    /// What the squashed commit sits on; `None` when the oldest is a root commit.
+    pub parent: Option<String>,
+    /// The newest selected commit is the branch tip, so nothing needs replaying.
+    pub at_head: bool,
+}

@@ -2,6 +2,7 @@ mod compare;
 mod diff;
 mod log;
 mod refs;
+mod squash;
 mod status;
 mod submodule;
 mod versions;

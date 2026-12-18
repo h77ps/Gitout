@@ -2,6 +2,7 @@
 //! credential helpers and signing behave exactly as in a terminal.
 
 mod rebase;
+mod squash;
 mod tools;
 
 pub(crate) use tools::ToolKind;
@@ -117,6 +118,12 @@ pub enum Op {
     },
     CherryPick {
         commits: Vec<String>,
+    },
+    /// Squash a run of commits on the current branch into one with `message` (see
+    /// `Repo::squash_check` for which runs are allowed).
+    Squash {
+        commits: Vec<String>,
+        message: String,
     },
     // stash
     StashPush {
@@ -255,6 +262,7 @@ impl Op {
                 [one] => format!("Cherry-pick {}", short(one)),
                 many => format!("Cherry-pick {} commits", many.len()),
             },
+            Squash { commits, .. } => format!("Squash {} commits", commits.len()),
             StashPush { .. } => "Stash changes".into(),
             StashApply { index } => format!("Apply stash@{{{index}}}"),
             StashPop { index } => format!("Pop stash@{{{index}}}"),
@@ -541,6 +549,7 @@ impl Repo {
                     run(&["revert", "--no-edit", commit])
                 }
             }
+            Squash { commits, message } => self.squash(commits, message),
             CherryPick { commits } => {
                 let mut args = vec!["cherry-pick"];
                 let mut any_merge = false;

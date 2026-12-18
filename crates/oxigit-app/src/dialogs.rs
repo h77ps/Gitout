@@ -18,25 +18,99 @@ pub enum WorktreeMode {
 
 #[derive(Debug, Clone)]
 pub enum Dialog {
-    Confirm { title: String, message: String, op: Op, danger: bool },
-    CreateBranch { start: Option<String>, start_label: String, name: String, checkout: bool },
-    RenameBranch { old: String, new: String },
-    Merge { target: String, mode: MergeMode },
-    Rebase { onto: String, autostash: bool },
-    Reset { target: String, label: String, mode: ResetMode },
-    CreateTag { target: String, label: String, name: String, message: String },
-    Stash { message: String, include_untracked: bool, keep_index: bool },
-    AddWorktree { path: String, mode: WorktreeMode, branch: String, start: String },
-    RemoveWorktree { path: PathBuf, force: bool },
-    LockWorktree { path: PathBuf, reason: String },
-    AddRemote { name: String, url: String },
-    RenameRemote { old: String, new: String },
-    Push { remote: String, branch: String, set_upstream: bool, force: PushForce },
-    CheckoutDirty { target: String },
-    CheckoutRemote { remote_branch: String, local_name: String },
-    SetUpstream { branch: String, upstream: String },
-    DeleteBranch { name: String, force: bool },
-    AddSubmodule { url: String, path: String },
+    Confirm {
+        title: String,
+        message: String,
+        op: Op,
+        danger: bool,
+    },
+    CreateBranch {
+        start: Option<String>,
+        start_label: String,
+        name: String,
+        checkout: bool,
+    },
+    RenameBranch {
+        old: String,
+        new: String,
+    },
+    Merge {
+        target: String,
+        mode: MergeMode,
+    },
+    Rebase {
+        onto: String,
+        autostash: bool,
+    },
+    Reset {
+        target: String,
+        label: String,
+        mode: ResetMode,
+    },
+    CreateTag {
+        target: String,
+        label: String,
+        name: String,
+        message: String,
+    },
+    Stash {
+        message: String,
+        include_untracked: bool,
+        keep_index: bool,
+    },
+    AddWorktree {
+        path: String,
+        mode: WorktreeMode,
+        branch: String,
+        start: String,
+    },
+    RemoveWorktree {
+        path: PathBuf,
+        force: bool,
+    },
+    LockWorktree {
+        path: PathBuf,
+        reason: String,
+    },
+    AddRemote {
+        name: String,
+        url: String,
+    },
+    RenameRemote {
+        old: String,
+        new: String,
+    },
+    Push {
+        remote: String,
+        branch: String,
+        set_upstream: bool,
+        force: PushForce,
+    },
+    CheckoutDirty {
+        target: String,
+    },
+    CheckoutRemote {
+        remote_branch: String,
+        local_name: String,
+    },
+    SetUpstream {
+        branch: String,
+        upstream: String,
+    },
+    DeleteBranch {
+        name: String,
+        force: bool,
+    },
+    AddSubmodule {
+        url: String,
+        path: String,
+    },
+    /// `commits` oldest first; `lines` describe them ("abc1234 Summary").
+    Squash {
+        commits: Vec<String>,
+        lines: Vec<String>,
+        message: String,
+    },
 }
 
 /// Where a submodule goes by default: the repository's name from its URL.
@@ -89,6 +163,7 @@ impl Dialog {
             Dialog::SetUpstream { branch, .. } => format!("Set upstream of {branch}"),
             Dialog::DeleteBranch { name, .. } => format!("Delete branch {name}"),
             Dialog::AddSubmodule { .. } => "Add submodule".into(),
+            Dialog::Squash { commits, .. } => format!("Squash {} commits", commits.len()),
         }
     }
 
@@ -162,6 +237,12 @@ impl Dialog {
                 let path = opt(path).unwrap_or_else(|| submodule_path_from_url(&url));
                 run(Op::AddSubmodule { path: required(&path, "Path")?, url })
             }
+            Dialog::Squash { commits, message, .. } => {
+                if message.trim().is_empty() {
+                    return Err("The squashed commit needs a message".into());
+                }
+                run(Op::Squash { commits: commits.clone(), message: message.clone() })
+            }
         }
     }
 
@@ -187,6 +268,7 @@ impl Dialog {
             Dialog::SetUpstream { .. } => "Save",
             Dialog::DeleteBranch { .. } => "Delete",
             Dialog::AddSubmodule { .. } => "Add submodule",
+            Dialog::Squash { .. } => "Squash",
         }
     }
 
@@ -233,7 +315,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, snapshot: Option<&RepoSnap
                 egui::Button::new(label)
             };
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
-            if ui.add(btn).clicked() || (enter && !matches!(dialog, Dialog::CreateTag { .. })) {
+            if ui.add(btn).clicked() || (enter && !matches!(dialog, Dialog::CreateTag { .. } | Dialog::Squash { .. })) {
                 match dialog.submit() {
                     Ok(a) => outcome = DialogOutcome::Submit(a),
                     Err(e) => {
@@ -383,6 +465,27 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             ui.weak("Clones it into the folder, with its own submodules, and stages it. Commit to record it.");
         }
         Dialog::RenameRemote { new, .. } => focus(text_row(ui, "New name", new, "")),
+        Dialog::Squash { lines, message, .. } => {
+            ui.set_width(560.0);
+            ui.label("These commits become one commit, with the files of the newest and the author of the oldest:");
+            egui::ScrollArea::vertical().max_height(110.0).id_salt("squash_commits").show(ui, |ui| {
+                for l in lines.iter() {
+                    ui.label(RichText::new(l).monospace().weak());
+                }
+            });
+            ui.add_space(6.0);
+            ui.label("Message of the squashed commit");
+            let r = ui.add(
+                egui::TextEdit::multiline(message)
+                    .desired_rows(12)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace),
+            );
+            if !ui.memory(|m| m.focused().is_some()) {
+                r.request_focus();
+            }
+            ui.weak("Enter starts a new line. The commits after these are kept, on top of the squashed one.");
+        }
         Dialog::Push { remote, branch, set_upstream, force } => {
             let remotes: Vec<String> =
                 snapshot.map(|s| s.remotes.iter().map(|r| r.name.clone()).collect()).unwrap_or_default();
@@ -519,6 +622,15 @@ mod tests {
             start: String::new(),
         };
         assert!(empty.submit().is_err());
+    }
+
+    #[test]
+    fn squash_needs_a_message_and_keeps_it_as_typed() {
+        let d = Dialog::Squash { commits: vec!["a".into(), "b".into()], lines: vec![], message: "One\n\nTwo\n".into() };
+        assert_eq!(op(&d), Op::Squash { commits: vec!["a".into(), "b".into()], message: "One\n\nTwo\n".into() });
+        let empty = Dialog::Squash { commits: vec!["a".into(), "b".into()], lines: vec![], message: " \n ".into() };
+        assert!(empty.submit().is_err());
+        assert_eq!(d.title(), "Squash 2 commits");
     }
 
     #[test]

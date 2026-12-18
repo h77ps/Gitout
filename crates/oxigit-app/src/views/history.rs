@@ -204,6 +204,9 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, remotes: &mut bool, actions: &mut Vec<A
             ui.separator();
             let order = picked_order(log, &tab.picked);
             ui.label(format!("{} selected", order.len()));
+            if order.len() > 1 {
+                squash_button(ui, tab.squash_check.as_ref(), log, &order, actions);
+            }
             if !order.is_empty() && ui.button(format!("Cherry-pick {}", order.len())).clicked() {
                 actions.push(cherry_pick_many(log, order));
             }
@@ -319,6 +322,7 @@ fn rows(
     }
     let selected = tab.selected_commit.clone();
     let picked = tab.picked.clone();
+    let squash_check = tab.squash_check.clone();
     let mut new_picked: Option<BTreeSet<String>> = None;
     let empty = Vec::new();
     builder
@@ -412,6 +416,9 @@ fn rows(
                 resp.context_menu(|ui| {
                     if picked.len() > 1 && picked.contains(&c.id) {
                         let order = picked_order(log, &picked);
+                        if squash_button(ui, squash_check.as_ref(), log, &order, actions) {
+                            ui.close();
+                        }
                         if ui.button(format!("Cherry-pick {} commits…", order.len())).clicked() {
                             actions.push(cherry_pick_many(log, order));
                             ui.close();
@@ -431,7 +438,12 @@ fn rows(
             });
         });
     if let Some(p) = new_picked {
+        let order = picked_order(log, &p);
         tab.picked = p;
+        tab.squash_check = None;
+        if order.len() > 1 {
+            actions.push(Action::CheckSquash(order));
+        }
     }
 }
 
@@ -439,6 +451,40 @@ fn rows(
 fn picked_order(log: &LogData, picked: &BTreeSet<String>) -> Vec<String> {
     let ids: Vec<String> = log.commits.iter().map(|c| c.id.clone()).collect();
     util::oldest_first(&ids, picked)
+}
+
+/// The squash dialog for `order` (oldest first), its message the commits' messages oldest first,
+/// separated by a blank line.
+fn squash_dialog(log: &LogData, order: Vec<String>) -> Action {
+    let commits: Vec<&oxigit_core::model::CommitInfo> =
+        order.iter().filter_map(|id| log.commits.iter().find(|c| &c.id == id)).collect();
+    let message = commits.iter().map(|c| c.message.trim()).collect::<Vec<_>>().join("\n\n");
+    let lines = commits.iter().map(|c| format!("{} {}", c.short_id, c.summary)).collect();
+    Action::Dialog(Dialog::Squash { commits: order, lines, message })
+}
+
+/// The squash button or menu item for the picked commits (oldest first): enabled once the
+/// repository says they can be squashed, otherwise with the reason.
+fn squash_button(
+    ui: &mut Ui,
+    check: Option<&(Vec<String>, Result<(), String>)>,
+    log: &LogData,
+    order: &[String],
+    actions: &mut Vec<Action>,
+) -> bool {
+    let state = check.filter(|(c, _)| c == order).map(|(_, r)| r.clone());
+    let text = format!("Squash {} commits…", order.len());
+    let r = ui.add_enabled(matches!(state, Some(Ok(()))), egui::Button::new(text));
+    let r = match &state {
+        Some(Ok(())) => r.on_hover_text("Combine them into one commit with a message you write"),
+        Some(Err(why)) => r.on_disabled_hover_text(why.as_str()),
+        None => r.on_disabled_hover_text("Checking whether these commits can be squashed…"),
+    };
+    if r.clicked() {
+        actions.push(squash_dialog(log, order.to_vec()));
+        return true;
+    }
+    false
 }
 
 fn cherry_pick_many(log: &LogData, order: Vec<String>) -> Action {
@@ -596,6 +642,23 @@ mod tests {
             graph: vec![],
             labels: Default::default(),
             truncated: false,
+        }
+    }
+
+    #[test]
+    fn squash_dialog_starts_with_the_messages_oldest_first() {
+        let mut log = log_of(&["c3", "c2", "c1"]);
+        log.commits[0].message = "Third\n\nwith a body\n".into();
+        log.commits[2].message = "First\n".into();
+        let picked: BTreeSet<String> = ["c3".to_string(), "c1".to_string()].into();
+        match squash_dialog(&log, picked_order(&log, &picked)) {
+            Action::Dialog(Dialog::Squash { commits, lines, message }) => {
+                assert_eq!(commits, ["c1", "c3"]);
+                assert_eq!(message, "First\n\nThird\n\nwith a body");
+                assert_eq!(lines.len(), 2);
+                assert!(lines[0].contains("c1"));
+            }
+            other => panic!("{other:?}"),
         }
     }
 
