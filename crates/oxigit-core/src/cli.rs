@@ -128,6 +128,11 @@ impl GitCli {
         self.env.push((key, value.into()));
     }
 
+    /// Clone that does not report its commands to the logger (bookkeeping the user did not ask for).
+    pub fn quiet(&self) -> GitCli {
+        GitCli { logger: None, ..self.clone() }
+    }
+
     /// Clone with extra environment variables (for a single operation).
     pub fn with_env(&self, vars: &[(&str, String)]) -> GitCli {
         let mut c = self.clone();

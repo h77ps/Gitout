@@ -25,8 +25,7 @@ warnings`). Before every commit, run the local gates:
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
-3. **Undo (Phase 8):** 8.1 (core) done. Next: 8.4, the UI (Undo button, Ctrl+Z, toast button), so it can be
-   used; then 8.2 (branches, tags, stash) and 8.3 (snapshots).
+3. **Undo (Phase 8):** core done (8.1, 8.2, 8.3, 8.5). Next: 8.4, the UI, then 8.6.
 4. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 5. **Release process** (v0.1.0 to v0.11.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -345,14 +344,27 @@ terminal are not in the journal; for those, see the reflog viewer below.
   in the UI uses it yet (8.4). 14 core tests: each op is undone back to an identical state (refs, HEAD,
   index, `status`, `diff`), plus the refusals, the pushed warning, and `reset --keep` refusing to overwrite
   a file edited after a merge. A mutation check (Keep done as Soft) fails 5 of them.
-- [ ] 8.2 Refs and stash: checkout (branch, detached, remote, StashAndCheckout), create/rename/delete branch
-  (with upstream), create/delete tag, stash push/pop/apply/drop.
-- [ ] 8.3 Snapshots: Discard (files and hunks), reset --hard, CheckoutFileAt, StashDrop. Tests check that
-  untracked files come back, and that a 1 GB working tree costs nothing for ops that don't snapshot.
+- [x] 8.2 Refs and stash (Keep mode): CreateBranch, Checkout (branch or detached), CheckoutRemote,
+  RenameBranch (also of the checked-out branch), DeleteBranch, SetUpstream, CreateTag (light and annotated),
+  DeleteTag, StashDrop. `RefState` also holds branch upstream config (a deleted branch comes back tracking
+  the same remote branch) and the stash list with messages: undo drops entries until what is left ends the
+  old list, then `stash store`s the rest, so an entry dropped from the middle returns to its place.
+- [x] 8.3 Snapshots (Files mode): Discard, Discard selection (`ApplyPatch` to the working tree),
+  CheckoutFileAt, reset --hard, StashPush/Apply/Pop, StashAndCheckout, merge --squash. `snapshot_files`
+  copies the index to a temporary file and runs `add -A` + `write-tree` on it (fast: the stat cache comes
+  along; quiet: not in the command log; ignored files are not saved, and untracked ones are). Undo moves refs
+  with `update-ref`/`symbolic-ref`, then `restore_files` writes only the paths that differ (`diff-tree` of the
+  two snapshots, `checkout-index` from a temporary index), removes the rest (and folders left empty), and
+  puts the index back. Refused if any file or the index changed since. A Files op that changed nothing is
+  not recorded.
 - [ ] 8.4 UI: an Undo/Redo pair in the toolbar whose hover text says what will happen. Ctrl+Z and Ctrl+Shift+Z
   work only when no text field has focus (the commit box and terminal keep their own). An "Undo" button
   on the success toast. A confirmation only when the undo touches files. A View → Undo history list.
-- [ ] 8.5 Redo.
+- [x] 8.5 Redo (core): a successful undo records its reverse on a redo list (`UndoEntry::redo`, op label "Redo
+  …"), redoing records the reverse back, and a newly recorded op clears the redo list. 24 core tests in
+  `tests/undo.rs`: every op above is checked by `round_trip` (undo, redo, undo again, comparing refs,
+  HEAD, index, status, diff, stash list and branch config each time), plus refusals. Mutation checks:
+  skipping the file restore fails 7, skipping the stash rebuild fails 2.
 - [ ] 8.6 Reflog viewer (View → "HEAD history"): every place HEAD has been, with "Reset to here" and "Create
   branch here". This recovers from things done outside Oxigit.
 

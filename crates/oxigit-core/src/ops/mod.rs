@@ -273,7 +273,7 @@ impl Op {
             },
             Squash { commits, .. } => format!("Squash {} commits", commits.len()),
             Uncommit { commit } => format!("Uncommit {}", short(commit)),
-            Undo { entry } => format!("Undo {}", entry.label),
+            Undo { entry } => format!("{} {}", if entry.redo { "Redo" } else { "Undo" }, entry.label),
             StashPush { .. } => "Stash changes".into(),
             StashApply { index } => format!("Apply stash@{{{index}}}"),
             StashPop { index } => format!("Pop stash@{{{index}}}"),
