@@ -167,8 +167,8 @@ impl Session {
         self.term.lock().selection_to_string().filter(|s| !s.is_empty())
     }
 
-    /// The text on screen, one line per row, trailing blanks removed.
-    #[cfg(test)]
+    /// The text on screen, one line per row, trailing blanks removed (for the Unix-only tests).
+    #[cfg(all(test, unix))]
     pub fn screen_text(&self) -> String {
         use alacritty_terminal::index::{Column, Line};
         let term = self.term.lock();

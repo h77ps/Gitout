@@ -8,7 +8,10 @@
 
 ## Next up / in progress
 
-Development is local only: no remote, no CI pipeline. Before every commit, run the local gates:
+The repository is on GitHub (`origin`); `.github/workflows/ci.yml` runs fmt, clippy and tests on Ubuntu,
+Windows and macOS for every push. Code behind `cfg(windows)`/`cfg(unix)` is only checked there, so also run
+clippy for Windows locally (`cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D
+warnings`). Before every commit, run the local gates:
 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 
 1. **Finish the manual end-to-end pass** (see Verification). Done on 2026-12-17: the app launches, opens a
