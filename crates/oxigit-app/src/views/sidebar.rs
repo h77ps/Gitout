@@ -14,8 +14,20 @@ use crate::tab::{Action, RepoTab, View};
 use crate::theme;
 use crate::util::{local_name_for_remote, name_matches};
 
+/// Collapse all / expand all for the sidebar sections, for one frame.
+#[derive(Debug, Default)]
+pub struct Fold {
+    /// Open (true) or close (false) every section this frame.
+    pub set: Option<bool>,
+    /// Some section is open (reported while drawing).
+    pub any_open: bool,
+    /// Close the remotes inside the Remotes section the next time it is drawn (it may be closed now).
+    pub collapse_nested: bool,
+}
+
 fn section(
     ui: &mut Ui,
+    fold: &mut Fold,
     id: &str,
     title: String,
     add: Option<(&str, Action)>,
@@ -23,7 +35,12 @@ fn section(
 ) -> Option<Action> {
     let mut clicked = None;
     let id = ui.make_persistent_id(id);
-    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    if let Some(open) = fold.set {
+        state.set_open(open);
+    }
+    fold.any_open |= state.is_open();
+    state
         .show_header(ui, |ui| {
             ui.label(theme::section_title(title));
             if let Some((tip, action)) = add {
@@ -113,28 +130,47 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
         }
     }
     ui.separator();
-    ui.add(
-        egui::TextEdit::singleline(&mut tab.sidebar_filter)
-            .hint_text(format!("{}  Filter…", icon::MAGNIFYING_GLASS))
-            .desired_width(f32::INFINITY),
-    );
+    let mut set = None;
+    ui.horizontal(|ui| {
+        let (glyph, tip) = if tab.sidebar_any_open {
+            (icon::ARROWS_IN_LINE_VERTICAL, "Collapse all")
+        } else {
+            (icon::ARROWS_OUT_LINE_VERTICAL, "Expand all")
+        };
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add(theme::tool_button(glyph, "").small()).on_hover_text(tip).clicked() {
+                set = Some(!tab.sidebar_any_open);
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut tab.sidebar_filter)
+                    .hint_text(format!("{}  Filter…", icon::MAGNIFYING_GLASS))
+                    .desired_width(f32::INFINITY),
+            );
+        });
+    });
+    if set == Some(false) {
+        tab.sidebar_collapse_nested = true;
+    }
     ui.add_space(4.0);
     let Some(snap) = &tab.snapshot else {
         ui.spinner();
         return;
     };
     let filter = tab.sidebar_filter.clone();
+    let mut fold = Fold { set, any_open: false, collapse_nested: tab.sidebar_collapse_nested };
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let repo = repo_key(snap);
-        if let Some(b) = branches(ui, snap, settings.favorites(repo), &filter, actions) {
+        if let Some(b) = branches(ui, &mut fold, snap, settings.favorites(repo), &filter, actions) {
             settings.toggle_favorite(repo, &b);
         }
-        remotes(ui, snap, &filter, actions);
-        tags(ui, snap, &filter, actions);
-        stashes(ui, snap, &filter, actions);
-        worktrees(ui, snap, &filter, actions);
-        submodules(ui, snap, &filter, actions);
+        remotes(ui, &mut fold, snap, &filter, actions);
+        tags(ui, &mut fold, snap, &filter, actions);
+        stashes(ui, &mut fold, snap, &filter, actions);
+        worktrees(ui, &mut fold, snap, &filter, actions);
+        submodules(ui, &mut fold, snap, &filter, actions);
     });
+    tab.sidebar_any_open = fold.any_open;
+    tab.sidebar_collapse_nested = fold.collapse_nested;
 }
 
 fn select_commit(id: &str, actions: &mut Vec<Action>) {
@@ -155,8 +191,8 @@ pub enum BranchGroup {
     Other,
 }
 
-/// Branches in sidebar order: the current branch, then favorites, then the rest, each group
-/// keeping the snapshot's (name) order.
+/// Branches in sidebar order: the current branch, then favorites in name order, then the rest,
+/// most recently used first (`BranchInfo::last_used`; same time: by name).
 pub fn branch_order<'a>(
     branches: &'a [BranchInfo],
     favorites: Option<&BTreeSet<String>>,
@@ -174,13 +210,15 @@ pub fn branch_order<'a>(
             (b, g)
         })
         .collect();
-    v.sort_by_key(|(_, g)| *g);
+    // stable: the snapshot's name order breaks ties
+    v.sort_by_key(|(b, g)| (*g, std::cmp::Reverse(if *g == BranchGroup::Other { b.last_used } else { 0 })));
     v
 }
 
 /// Draws the branches section; returns a branch whose favorite state should toggle.
 fn branches(
     ui: &mut Ui,
+    fold: &mut Fold,
     snap: &RepoSnapshot,
     favorites: Option<&BTreeSet<String>>,
     filter: &str,
@@ -189,7 +227,7 @@ fn branches(
     let add = ("New branch from HEAD", new_branch_dialog(None, "HEAD".into()));
     let current = snap.head.branch.clone().unwrap_or_else(|| "HEAD".into());
     let mut toggle = None;
-    if let Some(a) = section(ui, "sb_branches", format!("Branches  {}", snap.branches.len()), Some(add), |ui| {
+    if let Some(a) = section(ui, fold, "sb_branches", format!("Branches  {}", snap.branches.len()), Some(add), |ui| {
         if snap.head.detached {
             ui.label(RichText::new(format!("{}  HEAD (detached)", icon::WARNING)).color(theme::WARNING));
         }
@@ -333,14 +371,21 @@ pub fn upstream_parts(b: &BranchInfo, snap: &RepoSnapshot) -> (String, String) {
     (remote, b.name.clone())
 }
 
-fn remotes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+fn remotes(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
     let add = ("Add remote", Action::Dialog(Dialog::AddRemote { name: String::new(), url: String::new() }));
     let names: Vec<String> = snap.remotes.iter().map(|r| r.name.clone()).collect();
     let current = snap.head.branch.clone().unwrap_or_else(|| "HEAD".into());
-    if let Some(a) = section(ui, "sb_remotes", format!("Remotes  {}", snap.remotes.len()), Some(add), |ui| {
+    let collapse_nested = fold.collapse_nested;
+    let mut nested_drawn = false;
+    let added = section(ui, fold, "sb_remotes", format!("Remotes  {}", snap.remotes.len()), Some(add), |ui| {
         for remote in &snap.remotes {
             let id = ui.make_persistent_id(("remote", &remote.name));
-            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+            nested_drawn = true;
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+            if collapse_nested {
+                state.set_open(false);
+            }
+            state
                 .show_header(ui, |ui| {
                     let r = ui.add(
                         egui::Label::new(RichText::new(format!("{}  {}", icon::CLOUD, remote.name)))
@@ -433,12 +478,17 @@ fn remotes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Act
                     }
                 });
         }
-    }) {
+    });
+    // the remotes inside were drawn (Remotes is open): Collapse all has reached them
+    if nested_drawn || snap.remotes.is_empty() {
+        fold.collapse_nested = false;
+    }
+    if let Some(a) = added {
         actions.push(a);
     }
 }
 
-fn tags(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+fn tags(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
     let add = (
         "Tag HEAD",
         Action::Dialog(Dialog::CreateTag {
@@ -448,7 +498,7 @@ fn tags(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action
             message: String::new(),
         }),
     );
-    if let Some(a) = section(ui, "sb_tags", format!("Tags  {}", snap.tags.len()), Some(add), |ui| {
+    if let Some(a) = section(ui, fold, "sb_tags", format!("Tags  {}", snap.tags.len()), Some(add), |ui| {
         for t in snap.tags.iter().rev().filter(|t| name_matches(&t.name, filter)) {
             let r = ui.add(egui::Button::selectable(false, format!("{}  {}", icon::TAG, t.name)).truncate());
             let r = match &t.message {
@@ -497,12 +547,12 @@ fn tags(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action
     }
 }
 
-fn stashes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+fn stashes(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
     let add = (
         "Stash changes",
         Action::Dialog(Dialog::Stash { message: String::new(), include_untracked: true, keep_index: false }),
     );
-    if let Some(a) = section(ui, "sb_stashes", format!("Stashes  {}", snap.stashes.len()), Some(add), |ui| {
+    if let Some(a) = section(ui, fold, "sb_stashes", format!("Stashes  {}", snap.stashes.len()), Some(add), |ui| {
         for s in snap.stashes.iter().filter(|s| name_matches(&s.message, filter)) {
             let r = ui
                 .add(egui::Button::selectable(false, format!("{}  {}", icon::ARCHIVE, s.message)).truncate())
@@ -536,7 +586,7 @@ fn stashes(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Act
     }
 }
 
-fn worktrees(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+fn worktrees(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
     let default_path = snap
         .workdir
         .parent()
@@ -557,78 +607,86 @@ fn worktrees(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<A
             start: String::new(),
         }),
     );
-    if let Some(a) = section(ui, "sb_worktrees", format!("Worktrees  {}", snap.worktrees.len()), Some(add), |ui| {
-        for w in snap.worktrees.iter() {
-            let path = w.path.display().to_string();
-            let label = match (&w.branch, w.detached) {
-                (Some(b), _) => b.clone(),
-                (None, true) => format!("detached {}", w.head.as_deref().map(|h| &h[..7.min(h.len())]).unwrap_or("")),
-                _ => "(bare)".into(),
-            };
-            if !name_matches(&label, filter) && !name_matches(&path, filter) {
-                continue;
-            }
-            let mut text =
-                RichText::new(format!("{}  {label}", if w.is_current { icon::CHECK } else { icon::TREE_STRUCTURE }));
-            if w.is_current {
-                text = text.family(theme::semibold()).strong();
-            }
-            if w.prunable.is_some() {
-                text = text.color(theme::ERROR);
-            }
-            let r = ui.horizontal(|ui| {
-                let r = ui.add(egui::Button::selectable(false, text).truncate());
-                if w.locked.is_some() {
-                    ui.label(icon::LOCK).on_hover_text("Locked");
+    if let Some(a) =
+        section(ui, fold, "sb_worktrees", format!("Worktrees  {}", snap.worktrees.len()), Some(add), |ui| {
+            for w in snap.worktrees.iter() {
+                let path = w.path.display().to_string();
+                let label = match (&w.branch, w.detached) {
+                    (Some(b), _) => b.clone(),
+                    (None, true) => {
+                        format!("detached {}", w.head.as_deref().map(|h| &h[..7.min(h.len())]).unwrap_or(""))
+                    }
+                    _ => "(bare)".into(),
+                };
+                if !name_matches(&label, filter) && !name_matches(&path, filter) {
+                    continue;
                 }
-                if w.is_main {
-                    ui.weak("main");
+                let mut text = RichText::new(format!(
+                    "{}  {label}",
+                    if w.is_current { icon::CHECK } else { icon::TREE_STRUCTURE }
+                ));
+                if w.is_current {
+                    text = text.family(theme::semibold()).strong();
                 }
-                r
-            });
-            let mut tip = path.clone();
-            if let Some(l) = &w.locked {
-                tip += &format!("\nLocked: {l}");
-            }
-            if let Some(p) = &w.prunable {
-                tip += &format!("\nPrunable: {p}");
-            }
-            let r = r.inner.on_hover_text(tip);
-            if r.double_clicked() && !w.is_current && w.prunable.is_none() {
-                actions.push(Action::OpenRepo(w.path.clone()));
-            }
-            r.context_menu(|ui| {
-                if !w.is_current && w.prunable.is_none() && ui.button("Open in new tab").clicked() {
-                    actions.push(Action::OpenRepo(w.path.clone()));
-                    ui.close();
+                if w.prunable.is_some() {
+                    text = text.color(theme::ERROR);
                 }
-                if !w.is_main {
+                let r = ui.horizontal(|ui| {
+                    let r = ui.add(egui::Button::selectable(false, text).truncate());
                     if w.locked.is_some() {
-                        if ui.button("Unlock").clicked() {
-                            actions.push(Action::Run(Op::UnlockWorktree { path: w.path.clone() }));
+                        ui.label(icon::LOCK).on_hover_text("Locked");
+                    }
+                    if w.is_main {
+                        ui.weak("main");
+                    }
+                    r
+                });
+                let mut tip = path.clone();
+                if let Some(l) = &w.locked {
+                    tip += &format!("\nLocked: {l}");
+                }
+                if let Some(p) = &w.prunable {
+                    tip += &format!("\nPrunable: {p}");
+                }
+                let r = r.inner.on_hover_text(tip);
+                if r.double_clicked() && !w.is_current && w.prunable.is_none() {
+                    actions.push(Action::OpenRepo(w.path.clone()));
+                }
+                r.context_menu(|ui| {
+                    if !w.is_current && w.prunable.is_none() && ui.button("Open in new tab").clicked() {
+                        actions.push(Action::OpenRepo(w.path.clone()));
+                        ui.close();
+                    }
+                    if !w.is_main {
+                        if w.locked.is_some() {
+                            if ui.button("Unlock").clicked() {
+                                actions.push(Action::Run(Op::UnlockWorktree { path: w.path.clone() }));
+                                ui.close();
+                            }
+                        } else if ui.button("Lock…").clicked() {
+                            actions.push(Action::Dialog(Dialog::LockWorktree {
+                                path: w.path.clone(),
+                                reason: String::new(),
+                            }));
                             ui.close();
                         }
-                    } else if ui.button("Lock…").clicked() {
-                        actions
-                            .push(Action::Dialog(Dialog::LockWorktree { path: w.path.clone(), reason: String::new() }));
+                        if !w.is_current && ui.button("Remove…").clicked() {
+                            actions.push(Action::Dialog(Dialog::RemoveWorktree { path: w.path.clone(), force: false }));
+                            ui.close();
+                        }
+                    }
+                    if ui.button("Prune stale worktrees").clicked() {
+                        actions.push(Action::Run(Op::PruneWorktrees));
                         ui.close();
                     }
-                    if !w.is_current && ui.button("Remove…").clicked() {
-                        actions.push(Action::Dialog(Dialog::RemoveWorktree { path: w.path.clone(), force: false }));
+                    if ui.button("Copy path").clicked() {
+                        actions.push(Action::Copy(path.clone()));
                         ui.close();
                     }
-                }
-                if ui.button("Prune stale worktrees").clicked() {
-                    actions.push(Action::Run(Op::PruneWorktrees));
-                    ui.close();
-                }
-                if ui.button("Copy path").clicked() {
-                    actions.push(Action::Copy(path.clone()));
-                    ui.close();
-                }
-            });
-        }
-    }) {
+                });
+            }
+        })
+    {
         actions.push(a);
     }
 }
@@ -650,10 +708,10 @@ pub fn submodule_note(state: SubmoduleState) -> Option<(&'static str, egui::Colo
     }
 }
 
-fn submodules(ui: &mut Ui, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+fn submodules(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
     let add = ("Add submodule", Action::Dialog(Dialog::AddSubmodule { url: String::new(), path: String::new() }));
     let title = format!("Submodules  {}", snap.submodules.len());
-    if let Some(a) = section(ui, "sb_submodules", title, Some(add), |ui| {
+    if let Some(a) = section(ui, fold, "sb_submodules", title, Some(add), |ui| {
         for s in &snap.submodules {
             if !name_matches(&s.path, filter) {
                 continue;
@@ -772,13 +830,21 @@ mod tests {
             behind: 0,
             target: String::new(),
             summary: String::new(),
+            last_used: 0,
         }
     }
 
     #[test]
-    fn current_branch_first_then_favorites_then_the_rest() {
-        let mk = |name: &str, head: bool| BranchInfo { name: name.into(), is_head: head, ..branch(None) };
-        let branches = [mk("a", false), mk("b", false), mk("c", true), mk("d", false), mk("e", false)];
+    fn current_branch_first_then_favorites_then_the_rest_most_recently_used_first() {
+        let mk = |name: &str, head: bool, last_used: i64| BranchInfo {
+            name: name.into(),
+            is_head: head,
+            last_used,
+            ..branch(None)
+        };
+        // a and d used at the same time: by name
+        let branches =
+            [mk("a", false, 10), mk("b", false, 30), mk("c", true, 0), mk("d", false, 10), mk("e", false, 5)];
         let names = |favs: Option<&BTreeSet<String>>| {
             branch_order(&branches, favs).iter().map(|(b, g)| (b.name.clone(), *g)).collect::<Vec<_>>()
         };
@@ -786,13 +852,34 @@ mod tests {
         let s = |v: &str| v.to_string();
         assert_eq!(
             names(None),
-            [(s("c"), Current), (s("a"), Other), (s("b"), Other), (s("d"), Other), (s("e"), Other)]
+            [(s("c"), Current), (s("b"), Other), (s("a"), Other), (s("d"), Other), (s("e"), Other)]
         );
+        // favorites stay in name order
         let favs: BTreeSet<String> = ["e", "b", "c", "gone"].map(String::from).into();
         assert_eq!(
             names(Some(&favs)),
             [(s("c"), Current), (s("b"), Favorite), (s("e"), Favorite), (s("a"), Other), (s("d"), Other)]
         );
+    }
+
+    #[test]
+    fn collapse_all_closes_sections_and_says_when_all_are_closed() {
+        let ctx = egui::Context::default();
+        let frame = |set: Option<bool>| {
+            let mut fold = Fold { set, ..Default::default() };
+            let mut body_drawn = false;
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                section(ui, &mut fold, "sb_test", "Test".into(), None, |_| body_drawn = true);
+            });
+            out.textures_delta.clear();
+            (fold.any_open, body_drawn)
+        };
+        assert_eq!(frame(None), (true, true), "open by default");
+        assert!(!frame(Some(false)).0, "collapse all: none open");
+        // the body is drawn while it animates closed, then no more
+        assert!((0..60).any(|_| frame(None) == (false, false)), "closes");
+        assert_eq!(frame(None), (false, false), "stays collapsed");
+        assert_eq!(frame(Some(true)), (true, true), "expand all");
     }
 
     #[test]

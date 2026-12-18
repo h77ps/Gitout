@@ -343,6 +343,10 @@ pub struct RepoTab {
     pub signoff: bool,
 
     pub sidebar_filter: String,
+    /// Some sidebar section was open last frame (the button offers Collapse all, else Expand all).
+    pub sidebar_any_open: bool,
+    /// Collapse all was clicked: close the remotes inside Remotes once it is drawn again.
+    pub sidebar_collapse_nested: bool,
     pub log_limit: usize,
     pub busy: Option<String>,
     pub progress: Option<String>,
@@ -399,6 +403,8 @@ impl RepoTab {
             amend: false,
             signoff: false,
             sidebar_filter: String::new(),
+            sidebar_any_open: true,
+            sidebar_collapse_nested: false,
             log_limit: settings.log_limit,
             busy: None,
             progress: None,

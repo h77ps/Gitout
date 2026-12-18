@@ -74,6 +74,9 @@ pub struct BranchInfo {
     pub behind: usize,
     pub target: String,
     pub summary: String,
+    /// When the branch was last checked out, left or moved (seconds since the Unix epoch, from the
+    /// reflogs), or its newest commit's date when no reflog says; 0 for remote branches.
+    pub last_used: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

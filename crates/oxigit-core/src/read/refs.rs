@@ -52,6 +52,7 @@ impl Repo {
 
     pub fn branches(&self) -> Result<Vec<BranchInfo>> {
         let repo = self.git2()?;
+        let switched = last_switches(&repo);
         let mut out = Vec::new();
         for b in repo.branches(Some(BranchType::Local))? {
             let (b, _) = b?;
@@ -76,8 +77,15 @@ impl Repo {
                 }
                 Err(_) => (None, 0, 0),
             };
+            let full_ref = reference.name().unwrap_or_default().to_string();
+            let moved = repo.reflog(&full_ref).ok().and_then(|log| log.get(0).map(|e| e.committer().when().seconds()));
+            let last_used = match (switched.get(&name).copied(), moved) {
+                (None, None) => target.and_then(|t| repo.find_commit(t).ok()).map(|c| c.time().seconds()).unwrap_or(0),
+                (a, b) => a.max(b).unwrap_or(0),
+            };
             out.push(BranchInfo {
-                full_ref: reference.name().unwrap_or_default().to_string(),
+                last_used,
+                full_ref,
                 is_head: b.is_head(),
                 name,
                 upstream,
@@ -117,6 +125,7 @@ impl Repo {
                 .and_then(|c| c.summary_bytes().map(lossy))
                 .unwrap_or_default();
             remote.branches.push(BranchInfo {
+                last_used: 0,
                 full_ref: reference.name().unwrap_or_default().to_string(),
                 is_head: false,
                 name,
@@ -161,4 +170,24 @@ impl Repo {
         })?;
         Ok(out)
     }
+}
+
+/// How many HEAD reflog entries to read for branch switches.
+const SWITCHES_SCANNED: usize = 2000;
+
+/// For each branch name, the last time HEAD's reflog shows a checkout to it or away from it.
+fn last_switches(repo: &git2::Repository) -> std::collections::HashMap<String, i64> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(log) = repo.reflog("HEAD") else { return out };
+    for e in log.iter().take(SWITCHES_SCANNED) {
+        let Some(msg) = e.message().ok().flatten() else { continue };
+        let Some(rest) = msg.strip_prefix("checkout: moving from ") else { continue };
+        let Some((from, to)) = rest.split_once(" to ") else { continue };
+        let when = e.committer().when().seconds();
+        for name in [from, to] {
+            // newest first: the first time seen is the latest
+            out.entry(name.to_string()).or_insert(when);
+        }
+    }
+    out
 }
