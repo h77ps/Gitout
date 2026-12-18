@@ -498,3 +498,25 @@ fn redo_reapplies_and_a_new_op_clears_it() {
     run(&t, &mut j, commit_op("x", false));
     assert!(j.redo_top().is_none(), "a new op clears redo");
 }
+
+#[test]
+fn deleting_several_branches_at_once_and_undoing_it() {
+    let t = two_branches();
+    t.git(&["branch", "merged1", "main~1"]);
+    t.git(&["branch", "merged2", "main"]);
+    // feature has commits main lacks: -d refuses it but still deletes the others
+    let mut j = UndoJournal::default();
+    let before = snap_all(&t);
+    let op = Op::DeleteBranches { names: vec![s("merged1"), s("feature"), s("merged2")], force: false };
+    let err = j.run(&t.repo, &op, &mut |_| {}).expect_err("feature is not merged").to_string();
+    assert!(err.contains("feature"), "{err}");
+    let left = t.git(&["branch", "--format=%(refname:short)"]);
+    assert_eq!(left, "feature\nmain");
+    // it failed, but it did delete two: that can be undone
+    assert_eq!(j.top().map(|e| e.label.as_str()), Some("Delete 3 branches"));
+    undo(&t, &mut j);
+    assert_eq!(snap_all(&t), before);
+
+    round_trip(&t, Op::DeleteBranches { names: vec![s("merged1"), s("feature"), s("merged2")], force: true });
+    assert_eq!(Op::DeleteBranches { names: vec![s("a"), s("b")], force: false }.label(), "Delete 2 branches");
+}

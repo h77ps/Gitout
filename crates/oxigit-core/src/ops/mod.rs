@@ -65,6 +65,12 @@ pub enum Op {
         old: String,
         new: String,
     },
+    /// Delete several local branches in one `git branch -d`; without `force` git still deletes
+    /// the merged ones and reports the rest.
+    DeleteBranches {
+        names: Vec<String>,
+        force: bool,
+    },
     DeleteBranch {
         name: String,
         force: bool,
@@ -252,6 +258,7 @@ impl Op {
             StashAndCheckout { target } => format!("Stash and checkout {}", short(target)),
             RenameBranch { old, new } => format!("Rename {old} to {new}"),
             DeleteBranch { name, .. } => format!("Delete branch {name}"),
+            DeleteBranches { names, .. } => format!("Delete {} branches", names.len()),
             SetUpstream { branch, upstream: Some(u) } => format!("Set upstream of {branch} to {u}"),
             SetUpstream { branch, upstream: None } => format!("Unset upstream of {branch}"),
             Merge { target, .. } => format!("Merge {}", short(target)),
@@ -493,6 +500,11 @@ impl Repo {
             }
             RenameBranch { old, new } => run(&["branch", "-m", old, new]),
             DeleteBranch { name, force } => run(&["branch", if *force { "-D" } else { "-d" }, name]),
+            DeleteBranches { names, force } => {
+                let mut args = vec!["branch", if *force { "-D" } else { "-d" }, "--"];
+                args.extend(names.iter().map(String::as_str));
+                run(&args)
+            }
             SetUpstream { branch, upstream: Some(u) } => run(&["branch", &format!("--set-upstream-to={u}"), branch]),
             SetUpstream { branch, upstream: None } => run(&["branch", "--unset-upstream", branch]),
             Merge { target, mode } => {

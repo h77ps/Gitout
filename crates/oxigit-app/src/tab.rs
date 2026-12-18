@@ -347,6 +347,8 @@ pub struct RepoTab {
     pub sidebar_any_open: bool,
     /// Collapse all was clicked: close the remotes inside Remotes once it is drawn again.
     pub sidebar_collapse_nested: bool,
+    /// Branches picked in the sidebar with Ctrl/Shift+click.
+    pub branch_picks: crate::views::sidebar::BranchPicks,
     pub log_limit: usize,
     pub busy: Option<String>,
     pub progress: Option<String>,
@@ -405,6 +407,7 @@ impl RepoTab {
             sidebar_filter: String::new(),
             sidebar_any_open: true,
             sidebar_collapse_nested: false,
+            branch_picks: Default::default(),
             log_limit: settings.log_limit,
             busy: None,
             progress: None,
@@ -577,16 +580,18 @@ impl RepoTab {
                         {
                             self.toasts.push(Toast::success(format!("{} — done", op.label())));
                         }
-                        if let Some(id) = recorded
-                            && let Some(t) = self.toasts.last_mut()
-                        {
-                            t.undo = Some((self.path.clone(), id));
-                        }
                     }
                     Err(e) => match force_push_offer(&op, &e) {
                         Some(d) if self.dialog.is_none() => self.dialog = Some(d),
                         _ => self.toasts.push(op_failed_toast(&op.label(), &e)),
                     },
+                }
+                // also on a failure that changed something (some of several branches deleted)
+                if let Some(id) = recorded
+                    && self.toasts.len() > toasts_before
+                    && let Some(t) = self.toasts.last_mut()
+                {
+                    t.undo = Some((self.path.clone(), id));
                 }
             }
             Response::Command(rec) => {

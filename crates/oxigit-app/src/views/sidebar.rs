@@ -157,10 +157,16 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
         return;
     };
     let filter = tab.sidebar_filter.clone();
+    // branches deleted or checked out since are no longer picked
+    tab.branch_picks.picked.retain(|n| snap.branches.iter().any(|b| &b.name == n && !b.is_head));
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.ctx().egui_wants_keyboard_input() {
+        tab.branch_picks.picked.clear();
+    }
+    let picks = &mut tab.branch_picks;
     let mut fold = Fold { set, any_open: false, collapse_nested: tab.sidebar_collapse_nested };
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let repo = repo_key(snap);
-        if let Some(b) = branches(ui, &mut fold, snap, settings.favorites(repo), &filter, actions) {
+        if let Some(b) = branches(ui, &mut fold, snap, settings.favorites(repo), &filter, picks, actions) {
             settings.toggle_favorite(repo, &b);
         }
         remotes(ui, &mut fold, snap, &filter, actions);
@@ -215,6 +221,45 @@ pub fn branch_order<'a>(
     v
 }
 
+/// Branches picked with Ctrl/Shift+click, to delete together.
+#[derive(Debug, Default)]
+pub struct BranchPicks {
+    pub picked: BTreeSet<String>,
+    /// Where a Shift+click range starts: the last branch clicked.
+    pub anchor: Option<String>,
+}
+
+/// Applies a click on branch `name` (`order`: the branches as shown). Ctrl toggles it, Shift picks
+/// the range from the anchor; the current branch is never picked (git can't delete it). Returns
+/// true for a plain click, which clears the picks and does what a click did before.
+pub fn pick_click(
+    picked: &mut BTreeSet<String>,
+    anchor: &mut Option<String>,
+    order: &[String],
+    current: &str,
+    name: &str,
+    ctrl: bool,
+    shift: bool,
+) -> bool {
+    if shift {
+        let from = anchor.clone().unwrap_or_else(|| name.to_string());
+        *picked = crate::util::range_between(order, &from, name).into_iter().filter(|n| n != current).collect();
+        false
+    } else if ctrl {
+        if name != current {
+            if !picked.remove(name) {
+                picked.insert(name.to_string());
+            }
+            *anchor = Some(name.to_string());
+        }
+        false
+    } else {
+        picked.clear();
+        *anchor = Some(name.to_string());
+        true
+    }
+}
+
 /// Draws the branches section; returns a branch whose favorite state should toggle.
 fn branches(
     ui: &mut Ui,
@@ -222,6 +267,7 @@ fn branches(
     snap: &RepoSnapshot,
     favorites: Option<&BTreeSet<String>>,
     filter: &str,
+    picks: &mut BranchPicks,
     actions: &mut Vec<Action>,
 ) -> Option<String> {
     let add = ("New branch from HEAD", new_branch_dialog(None, "HEAD".into()));
@@ -232,9 +278,12 @@ fn branches(
             ui.label(RichText::new(format!("{}  HEAD (detached)", icon::WARNING)).color(theme::WARNING));
         }
         let mut prev = None;
-        for (b, group) in
-            branch_order(&snap.branches, favorites).into_iter().filter(|(b, _)| name_matches(&b.name, filter))
-        {
+        let shown: Vec<_> = branch_order(&snap.branches, favorites)
+            .into_iter()
+            .filter(|(b, _)| name_matches(&b.name, filter))
+            .collect();
+        let order: Vec<String> = shown.iter().map(|(b, _)| b.name.clone()).collect();
+        for (b, group) in shown {
             if prev.is_some_and(|p| p != group) {
                 ui.add_space(2.0);
                 ui.separator();
@@ -251,7 +300,7 @@ fn branches(
                 text = text.family(theme::semibold()).strong();
             }
             let r = ui.horizontal(|ui| {
-                let r = ui.add(egui::Button::selectable(false, text).truncate());
+                let r = ui.add(egui::Button::selectable(picks.picked.contains(&b.name), text).truncate());
                 if b.ahead > 0 {
                     ui.label(RichText::new(format!("{}{}", icon::ARROW_UP, b.ahead)).small().color(theme::SUCCESS));
                 }
@@ -265,12 +314,30 @@ fn branches(
             });
             let r = r.inner.on_hover_text(branch_tooltip(b));
             if r.clicked() {
-                select_commit(&b.target, actions);
+                let m = ui.input(|i| i.modifiers);
+                let BranchPicks { picked, anchor } = picks;
+                if pick_click(picked, anchor, &order, &current, &b.name, m.command, m.shift) {
+                    select_commit(&b.target, actions);
+                }
             }
             if r.double_clicked() && !b.is_head {
                 actions.push(Action::Checkout(b.name.clone()));
             }
             r.context_menu(|ui| {
+                if picks.picked.len() > 1 && picks.picked.contains(&b.name) {
+                    // in the order shown
+                    let names: Vec<String> = order.iter().filter(|n| picks.picked.contains(*n)).cloned().collect();
+                    let text = format!("{}  Delete {} branches…", icon::TRASH, names.len());
+                    if ui.button(text).clicked() {
+                        actions.push(Action::Dialog(Dialog::DeleteBranches { names, force: false }));
+                        ui.close();
+                    }
+                    if ui.button("Clear selection").clicked() {
+                        picks.picked.clear();
+                        ui.close();
+                    }
+                    return;
+                }
                 let label = if favorite { "Remove from favorites" } else { "Add to favorites" };
                 if ui.button(format!("{}  {label}", icon::STAR)).clicked() {
                     toggle = Some(b.name.clone());
@@ -860,6 +927,36 @@ mod tests {
             names(Some(&favs)),
             [(s("c"), Current), (s("b"), Favorite), (s("e"), Favorite), (s("a"), Other), (s("d"), Other)]
         );
+    }
+
+    #[test]
+    fn ctrl_and_shift_click_pick_branches() {
+        let order: Vec<String> = ["main", "a", "b", "c", "d"].map(String::from).to_vec();
+        let current = "main";
+        let mut picked = BTreeSet::new();
+        let mut anchor = None;
+        let names = |p: &BTreeSet<String>| p.iter().cloned().collect::<Vec<_>>();
+        let mut click = |name: &str, ctrl: bool, shift: bool, picked: &mut BTreeSet<String>| {
+            pick_click(picked, &mut anchor, &order, current, name, ctrl, shift)
+        };
+
+        assert!(click("a", false, false, &mut picked), "a plain click acts as before");
+        assert!(picked.is_empty());
+        assert!(!click("b", true, false, &mut picked));
+        assert!(!click("d", true, false, &mut picked));
+        assert_eq!(names(&picked), ["b", "d"]);
+        click("d", true, false, &mut picked);
+        assert_eq!(names(&picked), ["b"], "Ctrl+click again unpicks");
+        click("main", true, false, &mut picked);
+        assert_eq!(names(&picked), ["b"], "the current branch can't be deleted, so it can't be picked");
+        click("b", true, false, &mut picked);
+        click("a", true, false, &mut picked);
+        click("c", false, true, &mut picked);
+        assert_eq!(names(&picked), ["a", "b", "c"], "Shift+click: the range from the last Ctrl+click");
+        click("main", false, true, &mut picked);
+        assert_eq!(names(&picked), ["a"], "a range over the current branch leaves it out");
+        assert!(click("c", false, false, &mut picked));
+        assert!(picked.is_empty(), "a plain click clears the picks");
     }
 
     #[test]

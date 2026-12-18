@@ -148,6 +148,7 @@ pub fn undo_mode(op: &Op) -> Option<UndoMode> {
         | Op::CheckoutRemote { .. }
         | Op::RenameBranch { .. }
         | Op::DeleteBranch { .. }
+        | Op::DeleteBranches { .. }
         | Op::SetUpstream { .. }
         | Op::CreateTag { .. }
         | Op::DeleteTag { .. }
@@ -205,8 +206,9 @@ impl UndoJournal {
 
         match start {
             Some(started) if busy_after => self.pending = Some(started),
-            Some(started) if result.is_ok() => self.record(repo, started),
-            Some(_) => {}
+            // a failed op is recorded too when it changed something (git branch -d deletes the
+            // merged branches it was given and refuses the rest); `record` skips no-ops
+            Some(started) => self.record(repo, started),
             None if busy_before && !busy_after => {
                 if let Some(started) = self.pending.take()
                     && !matches!(op, Op::Abort)

@@ -101,6 +101,10 @@ pub enum Dialog {
         name: String,
         force: bool,
     },
+    DeleteBranches {
+        names: Vec<String>,
+        force: bool,
+    },
     AddSubmodule {
         url: String,
         path: String,
@@ -176,6 +180,7 @@ impl Dialog {
             Dialog::CheckoutRemote { remote_branch, .. } => format!("Checkout {remote_branch}"),
             Dialog::SetUpstream { branch, .. } => format!("Set upstream of {branch}"),
             Dialog::DeleteBranch { name, .. } => format!("Delete branch {name}"),
+            Dialog::DeleteBranches { names, .. } => format!("Delete {} branches", names.len()),
             Dialog::AddSubmodule { .. } => "Add submodule".into(),
             Dialog::Squash { commits, .. } => format!("Squash {} commits", commits.len()),
             Dialog::Uncommit { .. } => "Uncommit last commit".into(),
@@ -248,6 +253,7 @@ impl Dialog {
                 run(Op::SetUpstream { branch: branch.clone(), upstream: opt(upstream) })
             }
             Dialog::DeleteBranch { name, force } => run(Op::DeleteBranch { name: name.clone(), force: *force }),
+            Dialog::DeleteBranches { names, force } => run(Op::DeleteBranches { names: names.clone(), force: *force }),
             Dialog::AddSubmodule { url, path } => {
                 let url = required(url, "URL")?;
                 let path = opt(path).unwrap_or_else(|| submodule_path_from_url(&url));
@@ -284,7 +290,7 @@ impl Dialog {
             Dialog::CheckoutDirty { .. } => "Checkout (keep changes)",
             Dialog::CheckoutRemote { .. } => "Checkout",
             Dialog::SetUpstream { .. } => "Save",
-            Dialog::DeleteBranch { .. } => "Delete",
+            Dialog::DeleteBranch { .. } | Dialog::DeleteBranches { .. } => "Delete",
             Dialog::AddSubmodule { .. } => "Add submodule",
             Dialog::Squash { .. } => "Squash",
             Dialog::Uncommit { .. } => "Uncommit",
@@ -303,7 +309,7 @@ impl Dialog {
             Dialog::Confirm { danger, .. } => *danger,
             Dialog::Reset { mode, .. } => *mode == ResetMode::Hard,
             Dialog::RemoveWorktree { force, .. } => *force,
-            Dialog::DeleteBranch { .. } => true,
+            Dialog::DeleteBranch { .. } | Dialog::DeleteBranches { .. } => true,
             Dialog::Push { force, .. } => *force != PushForce::No,
             _ => false,
         }
@@ -614,6 +620,19 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             ui.label(format!("Delete local branch {name}?"));
             ui.checkbox(force, "Force delete even if not fully merged (-D)");
         }
+        Dialog::DeleteBranches { names, force } => {
+            ui.label(format!("Delete these {} local branches?", names.len()));
+            egui::ScrollArea::vertical().max_height(160.0).id_salt("delete_branches").show(ui, |ui| {
+                for n in names.iter() {
+                    ui.label(RichText::new(format!("  •  {n}")).monospace());
+                }
+            });
+            ui.checkbox(force, "Force delete even if not fully merged (-D)");
+            if !*force {
+                ui.weak("Branches that are not fully merged are kept, and the others deleted.");
+            }
+            ui.weak("Undo (Ctrl+Z) brings them back.");
+        }
     }
     None
 }
@@ -639,6 +658,14 @@ mod tests {
             [Action::Run(op)] => op.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn deleting_several_branches_is_one_op() {
+        let d = Dialog::DeleteBranches { names: vec!["a".into(), "b".into()], force: true };
+        assert!(matches!(op(&d), Op::DeleteBranches { names, force: true } if names == ["a", "b"]));
+        assert_eq!(d.title(), "Delete 2 branches");
+        assert!(d.is_dangerous());
     }
 
     #[test]
