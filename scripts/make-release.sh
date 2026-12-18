@@ -10,7 +10,8 @@
 #
 # The working tree must be clean. If a check or the build fails, nothing is committed or tagged;
 # the version bump is left in the working tree (undo it with: git checkout -- .).
-# macOS archives are built separately on a Mac (scripts/release-macos.sh).
+# Pushing the tag afterwards publishes it: GitHub builds Linux, Windows and macOS archives and creates the
+# release (.github/workflows/release.yml). The archives built here in dist/ are for trying locally.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -126,4 +127,5 @@ echo "Released $next ($(git rev-parse --short HEAD), tag $tag):"
 for a in "${archives[@]}"; do
     printf '  %s  %s\n' "$(du -h "$a" | cut -f1)" "$a"
 done
-echo "macOS: run scripts/release-macos.sh on a Mac, copy its zip into dist/, then rerun scripts/release.sh to refresh the checksums."
+echo "To publish: git push origin HEAD $tag"
+echo "  GitHub then builds Linux, Windows and macOS and creates the release (.github/workflows/release.yml)."

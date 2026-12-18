@@ -1,0 +1,103 @@
+name: Release
+
+# Pushing a version tag (made by scripts/make-release.sh) builds Linux, Windows and macOS archives and
+# publishes them as a GitHub release with SHA256SUMS.txt. Run it by hand (Actions > Release > Run
+# workflow) to build the archives as downloadable artifacts without publishing anything.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-windows:
+    name: Linux and Windows
+    # The oldest supported Ubuntu, so the Linux binary runs on distributions with glibc 2.35 or newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - name: Install build dependencies
+        # GTK and friends for the Linux build; MinGW cross-compiles the Windows build, as locally.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libwayland-dev mingw-w64 zip
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+      - name: Build the archives
+        env:
+          SKIP_NOTICES_CHECK: 1
+        run: scripts/release.sh linux windows
+      - name: Check oxigit.exe needs only DLLs that come with Windows
+        run: |
+          dir=$(mktemp -d)
+          unzip -q dist/oxigit-*-x86_64-windows.zip -d "$dir"
+          dlls=$(x86_64-w64-mingw32-objdump -p "$dir"/*/oxigit.exe | sed -n 's/.*DLL Name: //p' | sort -fu)
+          echo "$dlls"
+          system='^(api-ms-win-.*|advapi32|bcrypt|bcryptprimitives|combase|comctl32|comdlg32|crypt32|dwmapi|dwrite|dxgi|gdi32|imm32|kernel32|msvcrt|ntdll|ole32|oleaut32|opengl32|propsys|rpcrt4|secur32|setupapi|shell32|shlwapi|uiautomationcore|user32|userenv|uxtheme|version|winmm|ws2_32)\.dll$'
+          if other=$(echo "$dlls" | grep -viE "$system"); then
+            echo "::error::oxigit.exe needs DLLs that do not come with Windows: $other"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-windows
+          path: |
+            dist/oxigit-*.tar.gz
+            dist/oxigit-*.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Build the universal app
+        run: scripts/release-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/oxigit-*-macos-universal.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [linux-windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum oxigit-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Oxigit ${GITHUB_REF_NAME#v}" \
+            --generate-notes

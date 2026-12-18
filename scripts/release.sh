@@ -12,10 +12,14 @@ mkdir -p "$dist"
 docs=(README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md)
 
 # Refresh the attribution files; refuse to release if they were stale, so the tag matches what ships.
-scripts/third_party_notices.py >/dev/null 2>&1
-if ! git diff --quiet -- THIRD_PARTY_NOTICES.md crates/oxigit-app/assets/third_party.txt; then
-    echo "THIRD_PARTY_NOTICES.md was out of date and has been regenerated: commit it, then rerun." >&2
-    exit 1
+# The GitHub release workflow sets SKIP_NOTICES_CHECK=1: the tag was checked here before it was pushed,
+# and a fresh machine's cargo cache does not hold every crate's license files.
+if [ -z "${SKIP_NOTICES_CHECK:-}" ]; then
+    scripts/third_party_notices.py >/dev/null 2>&1
+    if ! git diff --quiet -- THIRD_PARTY_NOTICES.md crates/oxigit-app/assets/third_party.txt; then
+        echo "THIRD_PARTY_NOTICES.md was out of date and has been regenerated: commit it, then rerun." >&2
+        exit 1
+    fi
 fi
 
 build_linux() {
@@ -33,7 +37,8 @@ build_linux() {
 
 build_windows() {
     if ! command -v x86_64-w64-mingw32-gcc >/dev/null; then
-        echo "skipping Windows: install MinGW first (sudo dnf install mingw64-gcc mingw64-winpthreads-static)" >&2
+        echo "skipping Windows: install MinGW first (Fedora: sudo dnf install mingw64-gcc mingw64-winpthreads-static;" \
+            "Debian/Ubuntu: sudo apt install mingw-w64)" >&2
         return 1
     fi
     rustup target add x86_64-pc-windows-gnu >/dev/null

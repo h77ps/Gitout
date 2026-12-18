@@ -30,8 +30,11 @@ warnings`). Before every commit, run the local gates:
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
    line), runs fmt/clippy/tests, builds Linux + Windows into `dist/` with `scripts/release.sh`, checks the
    archives and checksums, then commits "Release X.Y.Z" and tags `vX.Y.Z`. It refuses a dirty tree, an existing
-   tag, or no commits since the last tag. Run `scripts/release-macos.sh` on a Mac, copy its zip into `dist/` and
-   rerun `scripts/release.sh` to refresh the checksums.
+   tag, or no commits since the last tag. **Publishing:** `git push origin HEAD vX.Y.Z` runs
+   `.github/workflows/release.yml`: Linux (Ubuntu 22.04, so glibc 2.35+) and Windows (MinGW cross-build, DLL
+   check) via `scripts/release.sh`, macOS universal via `scripts/release-macos.sh` on a GitHub Mac, then a
+   GitHub release with all archives and `SHA256SUMS.txt`. Run it by hand from the Actions tab to get the
+   archives without publishing. Not yet run on GitHub.
 
 ## Context
 The goal is a native desktop Git client for Windows, Linux and macOS. It should cover a developer's everyday
