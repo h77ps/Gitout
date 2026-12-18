@@ -76,7 +76,7 @@ pub fn ref_badge(ui: &mut Ui, label: &RefLabel) {
         });
 }
 
-fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut Vec<Action>) {
+fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], is_head: bool, actions: &mut Vec<Action>) {
     let mut push = |a: Action, ui: &mut Ui| {
         actions.push(a);
         ui.close();
@@ -148,6 +148,14 @@ fn commit_menu(ui: &mut Ui, c: &CommitInfo, labels: &[RefLabel], actions: &mut V
             }),
             ui,
         );
+    }
+    if is_head
+        && ui
+            .button("Uncommit (keep changes staged)…")
+            .on_hover_text("Undo this commit: the branch moves back one commit and its changes are staged")
+            .clicked()
+    {
+        push(Action::Uncommit(c.id.clone()), ui);
     }
     if ui.button("Reset current branch to here…").clicked() {
         push(
@@ -432,7 +440,7 @@ fn rows(
                             ui.close();
                         }
                     } else {
-                        commit_menu(ui, c, labels, actions);
+                        commit_menu(ui, c, labels, head == Some(c.id.as_str()), actions);
                     }
                 });
             });

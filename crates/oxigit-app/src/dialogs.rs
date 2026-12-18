@@ -113,6 +113,13 @@ pub enum Dialog {
         message: String,
         pushed_to: Vec<String>,
     },
+    /// Undo the newest commit, keeping its changes staged; `pushed_to` lists remote branches that
+    /// already have it.
+    Uncommit {
+        commit: String,
+        summary: String,
+        pushed_to: Vec<String>,
+    },
 }
 
 /// Where a submodule goes by default: the repository's name from its URL.
@@ -166,6 +173,7 @@ impl Dialog {
             Dialog::DeleteBranch { name, .. } => format!("Delete branch {name}"),
             Dialog::AddSubmodule { .. } => "Add submodule".into(),
             Dialog::Squash { commits, .. } => format!("Squash {} commits", commits.len()),
+            Dialog::Uncommit { .. } => "Uncommit last commit".into(),
         }
     }
 
@@ -245,6 +253,7 @@ impl Dialog {
                 }
                 run(Op::Squash { commits: commits.clone(), message: message.clone() })
             }
+            Dialog::Uncommit { commit, .. } => run(Op::Uncommit { commit: commit.clone() }),
         }
     }
 
@@ -271,6 +280,7 @@ impl Dialog {
             Dialog::DeleteBranch { .. } => "Delete",
             Dialog::AddSubmodule { .. } => "Add submodule",
             Dialog::Squash { .. } => "Squash",
+            Dialog::Uncommit { .. } => "Uncommit",
         }
     }
 
@@ -467,6 +477,23 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             ui.weak("Clones it into the folder, with its own submodules, and stages it. Commit to record it.");
         }
         Dialog::RenameRemote { new, .. } => focus(text_row(ui, "New name", new, "")),
+        Dialog::Uncommit { commit, summary, pushed_to } => {
+            ui.label("Undo this commit? Its changes go back to the staged files, and its message to the commit box.");
+            ui.label(RichText::new(format!("{} {summary}", &commit[..commit.len().min(7)])).monospace().weak());
+            ui.weak("Staged and unstaged changes you have now are kept.");
+            if !pushed_to.is_empty() {
+                ui.add_space(4.0);
+                ui.colored_label(
+                    theme::WARNING,
+                    format!(
+                        "{}  Already pushed to {}. If you commit again, the next push needs force (Oxigit offers \
+                         it when the push is refused). Anyone else with it will have to reset their copy.",
+                        egui_phosphor::regular::WARNING,
+                        pushed_to.join(", ")
+                    ),
+                );
+            }
+        }
         Dialog::Squash { lines, message, pushed_to, .. } => {
             ui.set_width(560.0);
             ui.label("These commits become one commit, with the files of the newest and the author of the oldest:");
@@ -576,6 +603,14 @@ mod tests {
             [Action::Run(op)] => op.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn uncommit_runs_on_the_checked_commit() {
+        let d = Dialog::Uncommit { commit: "abc1234def".into(), summary: "s".into(), pushed_to: vec![] };
+        assert!(matches!(op(&d), Op::Uncommit { commit } if commit == "abc1234def"));
+        assert_eq!(d.primary_label(), "Uncommit");
+        assert!(!d.is_dangerous(), "nothing is lost: the changes stay staged");
     }
 
     #[test]

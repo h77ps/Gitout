@@ -37,6 +37,10 @@ pub enum Request {
     CheckSquash {
         commits: Vec<String>,
     },
+    /// Can `commit` be uncommitted? (`Repo::uncommit_check`)
+    CheckUncommit {
+        commit: String,
+    },
     /// Load the three versions of a conflicted file for the built-in merge tool.
     LoadConflict {
         path: String,
@@ -206,6 +210,8 @@ pub enum Response {
         commits: Vec<String>,
         result: Result<Vec<String>, String>,
     },
+    /// Whether the newest commit can be uncommitted, and why not.
+    UncommitCheck(Result<oxigit_core::model::UncommitPlan, String>),
     OpStarted(String),
     Progress(String),
     OpFinished {
@@ -332,6 +338,7 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                     let result = repo.squash_check(&commits).map(|plan| plan.pushed_to);
                     send(Response::SquashCheck { commits, result });
                 }
+                Request::CheckUncommit { commit } => send(Response::UncommitCheck(repo.uncommit_check(&commit))),
                 Request::LoadConflict { path } => {
                     let data = repo
                         .conflict_versions(&path)

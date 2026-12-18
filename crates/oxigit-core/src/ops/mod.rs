@@ -125,6 +125,11 @@ pub enum Op {
         commits: Vec<String>,
         message: String,
     },
+    /// Undo the newest commit, `commit`, keeping its changes staged (`git reset --soft` to its
+    /// parent; see `Repo::uncommit_check`).
+    Uncommit {
+        commit: String,
+    },
     // stash
     StashPush {
         message: Option<String>,
@@ -263,6 +268,7 @@ impl Op {
                 many => format!("Cherry-pick {} commits", many.len()),
             },
             Squash { commits, .. } => format!("Squash {} commits", commits.len()),
+            Uncommit { commit } => format!("Uncommit {}", short(commit)),
             StashPush { .. } => "Stash changes".into(),
             StashApply { index } => format!("Apply stash@{{{index}}}"),
             StashPop { index } => format!("Pop stash@{{{index}}}"),
@@ -550,6 +556,10 @@ impl Repo {
                 }
             }
             Squash { commits, message } => self.squash(commits, message),
+            Uncommit { commit } => {
+                let plan = self.uncommit_check(commit).map_err(Error::other)?;
+                run(&["reset", "--soft", &plan.parent])
+            }
             CherryPick { commits } => {
                 let mut args = vec!["cherry-pick"];
                 let mut any_merge = false;

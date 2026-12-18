@@ -71,6 +71,8 @@ pub enum Action {
     LoadMore,
     /// Ask whether these commits (oldest first) can be squashed.
     CheckSquash(Vec<String>),
+    /// Undo the newest commit, keeping its changes staged: checks first, then asks.
+    Uncommit(String),
     /// Scroll the history table to the selected commit.
     ScrollToSelected,
     /// Open a path (e.g. a worktree) in a new tab.
@@ -442,6 +444,16 @@ impl RepoTab {
                 self.reload_compare();
             }
             Response::SquashCheck { commits, result } => self.squash_check = Some((commits, result)),
+            Response::UncommitCheck(Ok(plan)) => {
+                if self.dialog.is_none() {
+                    self.dialog = Some(Dialog::Uncommit {
+                        commit: plan.commit,
+                        summary: plan.summary,
+                        pushed_to: plan.pushed_to,
+                    });
+                }
+            }
+            Response::UncommitCheck(Err(e)) => self.toasts.push(Toast::error(format!("Can't uncommit: {e}"))),
             Response::Compare(d) => {
                 if let Some(c) = self.compare.as_mut() {
                     c.accept(*d);
@@ -505,6 +517,16 @@ impl RepoTab {
                         }
                         if matches!(op, Op::Commit { .. }) {
                             self.commit_msg.clear();
+                            self.amend = false;
+                        }
+                        if let Op::Uncommit { commit } = &op {
+                            let message = self.commit_message(commit);
+                            self.toasts.push(Toast::success(uncommitted_toast(commit, message.as_deref())));
+                            if let Some(m) = message
+                                && self.commit_msg.trim().is_empty()
+                            {
+                                self.commit_msg = m;
+                            }
                             self.amend = false;
                         }
                         if op.is_network() || matches!(op, Op::Commit { .. } | Op::Merge { .. } | Op::Rebase { .. }) {
@@ -661,6 +683,7 @@ impl RepoTab {
                     self.send(Request::SetOptions(o));
                     self.send(Request::Refresh);
                 }
+                Action::Uncommit(commit) => self.send(Request::CheckUncommit { commit }),
                 Action::CheckSquash(commits) => {
                     if commits.len() > 1 {
                         self.send(Request::CheckSquash { commits });
@@ -698,8 +721,22 @@ impl RepoTab {
 
     /// Message of the HEAD commit (for amend).
     pub fn head_message(&self) -> Option<String> {
-        let head = self.snapshot.as_ref()?.head.commit.as_ref()?;
-        self.log.as_ref()?.commits.iter().find(|c| &c.id == head).map(|c| c.message.trim_end().to_string())
+        let head = self.snapshot.as_ref()?.head.commit.clone()?;
+        self.commit_message(&head)
+    }
+
+    /// The message of a commit in the loaded history.
+    fn commit_message(&self, id: &str) -> Option<String> {
+        self.log.as_ref()?.commits.iter().find(|c| c.id == id).map(|c| c.message.trim_end().to_string())
+    }
+}
+
+/// Toast after uncommitting: which commit, and where its changes and message went.
+fn uncommitted_toast(commit: &str, message: Option<&str>) -> String {
+    let short = &commit[..commit.len().min(7)];
+    match message.and_then(|m| m.lines().next()) {
+        Some(summary) => format!("Uncommitted {short} \"{summary}\": its changes are staged"),
+        None => format!("Uncommitted {short}: its changes are staged"),
     }
 }
 
@@ -772,6 +809,15 @@ pub fn clean_error(e: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uncommit_toast_names_the_commit() {
+        assert_eq!(
+            uncommitted_toast("0123456789", Some("Fix it\n\nbody")),
+            "Uncommitted 0123456 \"Fix it\": its changes are staged"
+        );
+        assert_eq!(uncommitted_toast("0123456789", None), "Uncommitted 0123456: its changes are staged");
+    }
 
     #[test]
     fn rejected_pushes_offer_the_force_that_would_work() {

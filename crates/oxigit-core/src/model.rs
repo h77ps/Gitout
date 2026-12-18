@@ -454,6 +454,18 @@ pub struct TodoItem {
     pub message: Option<String>,
 }
 
+/// The newest commit, which can be uncommitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UncommitPlan {
+    pub commit: String,
+    pub parent: String,
+    pub summary: String,
+    /// The full message, to put back in the commit box.
+    pub message: String,
+    /// Remote branches that already have the commit (pushing afterwards needs force).
+    pub pushed_to: Vec<String>,
+}
+
 /// A run of commits on the current branch that can be squashed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SquashPlan {

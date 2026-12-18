@@ -5,6 +5,7 @@ mod refs;
 mod squash;
 mod status;
 mod submodule;
+mod uncommit;
 mod versions;
 mod worktree;
 

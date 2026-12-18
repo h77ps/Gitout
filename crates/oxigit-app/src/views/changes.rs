@@ -402,6 +402,23 @@ fn commit_box(ui: &mut Ui, tab: &mut RepoTab, actions: &mut Vec<Action>) {
             }));
         }
     }
+    if !merging
+        && !tab.amend
+        && let Some(head) = tab.snapshot.as_ref().and_then(|s| s.head.commit.clone())
+    {
+        let summary = tab.head_message().map(|m| m.lines().next().unwrap_or_default().to_string());
+        let hover = match summary {
+            Some(s) => format!("Undo \"{s}\": its changes go back to the staged files"),
+            None => "Undo the last commit: its changes go back to the staged files".into(),
+        };
+        let button = egui::Button::new(
+            RichText::new(format!("{}  Uncommit last commit", egui_phosphor::regular::ARROW_U_UP_LEFT)).small(),
+        )
+        .frame(false);
+        if ui.add(button).on_hover_text(hover).clicked() {
+            actions.push(Action::Uncommit(head));
+        }
+    }
     ui.add_space(4.0);
 }
 

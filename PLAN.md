@@ -24,7 +24,7 @@ warnings`). Before every commit, run the local gates:
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
 3. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 4. **Release process** (v0.1.0 to v0.11.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -254,6 +254,12 @@ tab. External tools stay available from context menus.
   tree and the oldest's author, then `reset --soft` (run ends at the tip) or `rebase --autostash --onto` (later
   commits replayed; cannot conflict). 8 core tests (tip, middle with uncommitted work, author, staged changes,
   pushed commits then a force push, every refusal).
+- [x] Uncommit: "Uncommit last commit" under the Commit button in Changes, and "Uncommit (keep changes
+  staged)…" in the history menu of the HEAD commit. Core `Repo::uncommit_check` (HEAD is still that commit, no
+  merge/rebase in progress, exactly one parent: not the first commit, not a merge) + `Op::Uncommit` (`reset
+  --soft` to the parent). The app checks, then a dialog asks, warning which remote branches already have it;
+  afterwards its changes are staged (what was staged/unstaged before stays) and its message goes back in an
+  empty commit box. 4 core tests, 2 app tests.
 
 ### Phase 7: Terminal mode
 - [x] Third sidebar mode **Terminal** (Ctrl+` or Ctrl+3, View menu): a real terminal (`alacritty_terminal` 0.26 engine,
