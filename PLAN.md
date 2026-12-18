@@ -25,7 +25,7 @@ warnings`). Before every commit, run the local gates:
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
-3. **Undo (Phase 8):** planned, not started. Settle the "To decide" points, then do step 8.1.
+3. **Undo (Phase 8):** planned and decided, not started. Next: step 8.1.
 4. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 5. **Release process** (v0.1.0 to v0.11.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -302,8 +302,8 @@ anything, it says what it will do ("Undo: Merge feature into main").
   with its entries.
 - The upstream config of branches the op touches (so a deleted or renamed branch comes back tracking the same
   remote branch).
-- For ops that destroy work (Discard, reset --hard, checkout with `--force`, StashDrop, clean, a checkout that
-  overwrites files): a **snapshot commit** of the index and working tree, untracked files included. It is
+- For ops that destroy work (Discard, reset --hard, StashDrop, CheckoutFileAt). Not before ordinary
+  checkouts (decided 2026-12-18: git already refuses a checkout that would overwrite changes): a **snapshot commit** of the index and working tree, untracked files included. It is
   built with a temporary `GIT_INDEX_FILE`, `add -A`, `write-tree` and `commit-tree`, so the real index and
   files stay untouched. Ignored files are not saved.
 
@@ -321,17 +321,17 @@ Undo then works the same way for every op, using the difference between *before*
 Each undo is itself recorded, so **redo** (Ctrl+Shift+Z) is the undo of an undo. Doing a new op clears
 the redo list.
 
-**Storage:** `.git/oxigit/undo.json` holds the last 50 entries, so undo survives a restart. Snapshot
-commits and dropped stashes are kept alive by hidden refs, `refs/oxigit/undo/<n>`, which are pruned with
-the journal and never shown in history or the sidebar.
+**Storage:** in memory only, per repository tab, the last 50 entries; closing the tab or the app
+clears it (decided 2026-12-18). No hidden refs are needed: snapshot commits and dropped stashes are
+unreachable objects, which `git gc` keeps for two weeks (`gc.pruneExpire`), far longer than a session.
 
 **Cannot be undone** (the button stays disabled and says why): Push, DeleteRemoteBranch, PushTag (other people
 may already have them), worktree remove (files are gone), submodule add/remove/update, and remote config
-changes (possible later). Fetch changes nothing local and is skipped, not recorded. Ops run in the
+changes (possible later). Undo never offers to un-push with a force push (decided 2026-12-18). Fetch changes nothing local and is skipped, not recorded. Ops run in the
 terminal are not in the journal; for those, see the reflog viewer below.
 
 **Steps** (tests first, each one a commit):
-- [ ] 8.1 Core `undo` module: state capture, `UndoEntry`, journal file and hidden refs, `undo_check`, and
+- [ ] 8.1 Core `undo` module: state capture, `UndoEntry`, `undo_check`, and
   `Op::Undo`. Undo for commit, amend, uncommit, merge (fast-forward and merge commit), rebase, interactive
   rebase, squash, cherry-pick, revert, pull, and reset soft/mixed. Each test runs the op, undoes it, and checks
   the refs, index and files match the before state. Plus refusal tests: the branch moved, a merge is in
@@ -347,9 +347,8 @@ terminal are not in the journal; for those, see the reflog viewer below.
 - [ ] 8.6 Reflog viewer (View → "HEAD history"): every place HEAD has been, with "Reset to here" and "Create
   branch here". This recovers from things done outside Oxigit.
 
-**To decide:** whether to keep the journal across restarts (planned: yes), whether undo should ever offer
-to un-push with `--force-with-lease` (planned: no), and whether to take snapshots before every checkout as
-well (safer, slower on big repositories).
+**Decided (2026-12-18):** the journal is not kept across restarts; no un-push; no snapshots before
+checkouts.
 
 ## Verification
 - [x] **Core integration tests** (`crates/oxigit-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs
