@@ -281,6 +281,8 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
         let _ = tx.send(r);
         notify();
     };
+    // ops go through the journal, so they can be undone (UI in PLAN step 8.4)
+    let mut journal = oxigit_core::undo::UndoJournal::default();
     while let Ok(first) = rx.recv() {
         // Coalesce queued requests: one refresh per batch, after any ops.
         let mut batch = vec![first];
@@ -295,8 +297,8 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                 }
                 Request::Run(op) => {
                     send(Response::OpStarted(op.label()));
-                    let result = repo
-                        .execute_with_progress(&op, &mut |line| send(Response::Progress(line.to_string())))
+                    let result = journal
+                        .run(&repo, &op, &mut |line| send(Response::Progress(line.to_string())))
                         .map_err(|e| e.to_string());
                     send(Response::OpFinished { op, result });
                     refresh = true;

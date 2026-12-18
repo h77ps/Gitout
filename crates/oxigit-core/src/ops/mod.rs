@@ -130,6 +130,10 @@ pub enum Op {
     Uncommit {
         commit: String,
     },
+    /// Reverse a journal entry (see `crate::undo`).
+    Undo {
+        entry: Box<crate::undo::UndoEntry>,
+    },
     // stash
     StashPush {
         message: Option<String>,
@@ -269,6 +273,7 @@ impl Op {
             },
             Squash { commits, .. } => format!("Squash {} commits", commits.len()),
             Uncommit { commit } => format!("Uncommit {}", short(commit)),
+            Undo { entry } => format!("Undo {}", entry.label),
             StashPush { .. } => "Stash changes".into(),
             StashApply { index } => format!("Apply stash@{{{index}}}"),
             StashPop { index } => format!("Pop stash@{{{index}}}"),
@@ -556,6 +561,7 @@ impl Repo {
                 }
             }
             Squash { commits, message } => self.squash(commits, message),
+            Undo { entry } => self.undo(entry),
             Uncommit { commit } => {
                 let plan = self.uncommit_check(commit).map_err(Error::other)?;
                 run(&["reset", "--soft", &plan.parent])

@@ -25,7 +25,8 @@ warnings`). Before every commit, run the local gates:
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
-3. **Undo (Phase 8):** planned and decided, not started. Next: step 8.1.
+3. **Undo (Phase 8):** 8.1 (core) done. Next: 8.4, the UI (Undo button, Ctrl+Z, toast button), so it can be
+   used; then 8.2 (branches, tags, stash) and 8.3 (snapshots).
 4. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 5. **Release process** (v0.1.0 to v0.11.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -68,6 +69,7 @@ oxigit/
       src/ops/         # Op enum, all CLI mutations; rebase.rs builds todo files
       src/graph.rs     # commit-graph lane assignment
       src/patch.rs     # hunk/line patch generation for partial staging
+      src/undo.rs      # undo journal: before/after ref states, undo_check, Op::Undo
       src/helper.rs    # --sequence-editor helper mode
     oxigit-app/        # eframe binary (package name `oxigit`)
       src/main.rs      # dispatches helper modes (--sequence-editor, --askpass), then the window
@@ -331,11 +333,18 @@ changes (possible later). Undo never offers to un-push with a force push (decide
 terminal are not in the journal; for those, see the reflog viewer below.
 
 **Steps** (tests first, each one a commit):
-- [ ] 8.1 Core `undo` module: state capture, `UndoEntry`, `undo_check`, and
-  `Op::Undo`. Undo for commit, amend, uncommit, merge (fast-forward and merge commit), rebase, interactive
-  rebase, squash, cherry-pick, revert, pull, and reset soft/mixed. Each test runs the op, undoes it, and checks
-  the refs, index and files match the before state. Plus refusal tests: the branch moved, a merge is in
-  progress, changes are in the way.
+- [x] 8.1 Core `undo.rs`: `RefState` (HEAD, `refs/heads`, `refs/tags`, index tree via libgit2, so the
+  command log stays quiet), `UndoJournal::run` wraps every op, `undo_mode` per op (Soft: commit, amend,
+  uncommit, reset --soft; Mixed: reset --mixed, index put back with `read-tree`; Keep: merge, rebase,
+  interactive rebase, cherry-pick, revert, squash, pull, via `reset --keep`), `Repo::undo_check` (refuses
+  when anything is in progress, HEAD is on another branch, a changed ref moved ("main has 1 new commit
+  since"), or staged changes would be lost; says what it will do and which remote branches already have the
+  commits it takes off), and `Op::Undo`. An op that stops on a conflict is pending; finishing it (Continue,
+  or the "Commit merge" button's `Op::Commit`) records one entry under its name, and Abort records none.
+  Ops that change no refs are not recorded. The worker already runs every op through a journal; nothing
+  in the UI uses it yet (8.4). 14 core tests: each op is undone back to an identical state (refs, HEAD,
+  index, `status`, `diff`), plus the refusals, the pushed warning, and `reset --keep` refusing to overwrite
+  a file edited after a merge. A mutation check (Keep done as Soft) fails 5 of them.
 - [ ] 8.2 Refs and stash: checkout (branch, detached, remote, StashAndCheckout), create/rename/delete branch
   (with upstream), create/delete tag, stash push/pop/apply/drop.
 - [ ] 8.3 Snapshots: Discard (files and hunks), reset --hard, CheckoutFileAt, StashDrop. Tests check that

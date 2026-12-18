@@ -12,6 +12,7 @@ pub mod patch;
 mod read;
 mod repo;
 pub mod textdiff;
+pub mod undo;
 
 pub use cli::{CommandRecord, GitCli, Logger, git_version};
 pub use error::{Error, Result};
