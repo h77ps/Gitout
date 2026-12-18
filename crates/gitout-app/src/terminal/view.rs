@@ -194,27 +194,89 @@ fn mouse(ui: &Ui, session: &mut Session, state: &mut ViewState, r: &egui::Respon
         }
     }
     if r.hovered() {
-        let dy = ui.input(|i| i.smooth_scroll_delta.y);
+        let (d, mods) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers));
+        // egui turns Shift+wheel sideways
+        let dy = if mods.shift { d.x + d.y } else { d.y };
         if dy != 0.0 {
             state.scroll_rest += dy;
             let lines = (state.scroll_rest / cell.y).trunc() as i32;
             if lines != 0 {
                 state.scroll_rest -= lines as f32 * cell.y;
-                let (alt_screen, app_cursor) = {
-                    let t = session.term.lock();
-                    (t.mode().contains(TermMode::ALT_SCREEN), t.mode().contains(TermMode::APP_CURSOR))
-                };
-                if alt_screen {
-                    // full-screen programs (less, vim) have no history: scroll them with arrow keys
-                    let key = if lines > 0 { Key::ArrowUp } else { Key::ArrowDown };
-                    let one = key_bytes(key, Modifiers::NONE, app_cursor).unwrap_or_default();
-                    session.write(one.repeat(lines.unsigned_abs() as usize));
-                } else {
-                    session.scroll(lines);
+                let mode = *session.term.lock().mode();
+                let pos = r.hover_pos().unwrap_or(rect.center());
+                let at = screen_cell(session, rect, cell, pos);
+                match wheel_action(mode, lines, at, mods) {
+                    Wheel::History(n) => session.scroll(n),
+                    Wheel::Send(bytes) => session.write(bytes),
+                    Wheel::Nothing => {}
                 }
             }
         }
     }
+}
+
+/// The column and screen row (0-based) under `pos`.
+fn screen_cell(session: &Session, rect: Rect, cell: Vec2, pos: Pos2) -> (usize, usize) {
+    let term = session.term.lock();
+    let x = ((pos.x - rect.left() - PAD) / cell.x).max(0.0) as usize;
+    let y = ((pos.y - rect.top() - PAD) / cell.y).max(0.0) as usize;
+    (x.min(term.columns().saturating_sub(1)), y.min(term.screen_lines().saturating_sub(1)))
+}
+
+/// What a turn of the wheel does.
+#[derive(Debug, PartialEq, Eq)]
+enum Wheel {
+    /// Move through the terminal's own history by this many lines (positive goes back).
+    History(i32),
+    /// Send these bytes to the program.
+    Send(Vec<u8>),
+    Nothing,
+}
+
+/// The wheel turned `lines` (positive is up) over screen cell `at` (column, row; 0-based). Like
+/// other terminals: a program that asked for mouse reports gets wheel reports (Claude Code, vim with
+/// the mouse on, htop), a full-screen program without them gets arrow keys (less), and otherwise,
+/// or with Shift held, the terminal scrolls its own history.
+fn wheel_action(mode: TermMode, lines: i32, at: (usize, usize), mods: Modifiers) -> Wheel {
+    let n = lines.unsigned_abs() as usize;
+    if mods.shift {
+        return Wheel::History(lines);
+    }
+    if mode.intersects(TermMode::MOUSE_MODE) {
+        let mut button = if lines > 0 { 64 } else { 65 };
+        if mods.alt {
+            button += 8;
+        }
+        if mods.ctrl {
+            button += 16;
+        }
+        let (col, row) = (at.0 + 1, at.1 + 1);
+        let one = if mode.contains(TermMode::SGR_MOUSE) {
+            format!("\x1b[<{button};{col};{row}M").into_bytes()
+        } else if mode.contains(TermMode::UTF8_MOUSE) {
+            let mut b = b"\x1b[M".to_vec();
+            for v in [button, col, row] {
+                let Some(c) = char::from_u32(32 + v as u32) else { return Wheel::Nothing };
+                b.extend(c.to_string().into_bytes());
+            }
+            b
+        } else {
+            if col > 223 || row > 223 {
+                return Wheel::Nothing;
+            }
+            vec![0x1b, b'[', b'M', 32 + button as u8, 32 + col as u8, 32 + row as u8]
+        };
+        return Wheel::Send(one.repeat(n));
+    }
+    if mode.contains(TermMode::ALT_SCREEN) {
+        if !mode.contains(TermMode::ALTERNATE_SCROLL) {
+            return Wheel::Nothing;
+        }
+        let key = if lines > 0 { Key::ArrowUp } else { Key::ArrowDown };
+        let one = key_bytes(key, Modifiers::NONE, mode.contains(TermMode::APP_CURSOR)).unwrap_or_default();
+        return Wheel::Send(one.repeat(n));
+    }
+    Wheel::History(lines)
 }
 
 fn keyboard(ui: &Ui, session: &mut Session, state: &mut ViewState) {
@@ -451,6 +513,141 @@ mod tests {
         assert_eq!((s.cols, s.lines), (100, 25));
         let tiny = grid_size(Rect::from_min_size(Pos2::ZERO, vec2(5.0, 5.0)), vec2(8.0, 16.0));
         assert_eq!((tiny.cols, tiny.lines), (2, 1));
+    }
+
+    /// One frame of the terminal filling an 800x400 window, with `events` as input.
+    #[cfg(unix)]
+    fn frame(ctx: &egui::Context, session: &mut Session, state: &mut ViewState, events: Vec<Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 400.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            show(ui, session, state, egui::Id::unique("test_terminal"));
+        });
+        out.textures_delta.clear();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_mouse_wheel_scrolls_back_through_the_output() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let shell = crate::terminal::shells::ShellChoice {
+            label: "sh".into(),
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "i=0; while [ $i -lt 100 ]; do echo line$i; i=$((i+1)); done; sleep 5".into()],
+        };
+        let mut session = Session::spawn(&shell, dir.path(), Size { cols: 80, lines: 24 }, Arc::new(|| {})).unwrap();
+        let ctx = egui::Context::default();
+        let mut state = ViewState::default();
+        let start = Instant::now();
+        while !session.screen_text().contains("line99") {
+            frame(&ctx, &mut session, &mut state, vec![]);
+            assert!(start.elapsed() < Duration::from_secs(10), "no output");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let over = Event::PointerMoved(pos2(400.0, 200.0));
+        frame(&ctx, &mut session, &mut state, vec![over.clone()]);
+        use egui::{MouseWheelSource as S, MouseWheelUnit as U, TouchPhase as P};
+        // a mouse wheel; a wheel on Wayland (a Start that never Ends); a trackpad in small steps
+        let kinds: [(&str, U, f32, Option<P>, S); 3] = [
+            ("wheel", U::Line, 3.0, None, S::Wheel),
+            ("wayland wheel", U::Point, 15.0, Some(P::Start), S::Unknown),
+            ("trackpad", U::Point, 4.0, Some(P::Start), S::Trackpad),
+        ];
+        for (name, unit, step, start, source) in kinds {
+            session.scroll(-100_000);
+            assert_eq!(session.term.lock().grid().display_offset(), 0);
+            let wheel = |dy: f32, phase| Event::MouseWheel {
+                unit,
+                delta: vec2(0.0, dy),
+                modifiers: Modifiers::NONE,
+                phase,
+                source,
+            };
+            if let Some(p) = start {
+                frame(&ctx, &mut session, &mut state, vec![over.clone(), wheel(0.0, p)]);
+            }
+            for _ in 0..10 {
+                frame(&ctx, &mut session, &mut state, vec![over.clone(), wheel(step, P::Move)]);
+            }
+            for _ in 0..30 {
+                frame(&ctx, &mut session, &mut state, vec![]); // smooth scrolling spreads the delta over frames
+            }
+            let back = session.term.lock().grid().display_offset();
+            assert!(back > 0, "{name}: did not scroll back");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_asks_for_the_mouse_gets_wheel_reports() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        // like Claude Code: full screen, SGR mouse reports on; shows the first bytes it receives
+        let script = "printf '\\033[?1049h\\033[?1000h\\033[?1006hready\\n'; stty raw -echo; \
+                      head -c 6 | tr '\\033' E; printf '\\r\\ngot it\\r\\n'; sleep 5";
+        let shell = crate::terminal::shells::ShellChoice {
+            label: "sh".into(),
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+        };
+        let mut session = Session::spawn(&shell, dir.path(), Size { cols: 80, lines: 24 }, Arc::new(|| {})).unwrap();
+        let ctx = egui::Context::default();
+        let mut state = ViewState::default();
+        let wait = |session: &mut Session, state: &mut ViewState, text: &str| {
+            let start = Instant::now();
+            while !session.screen_text().contains(text) {
+                frame(&ctx, session, state, vec![]);
+                assert!(start.elapsed() < Duration::from_secs(10), "no {text:?} in {}", session.screen_text());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        wait(&mut session, &mut state, "ready");
+        std::thread::sleep(Duration::from_millis(200)); // let stty run
+        let over = Event::PointerMoved(pos2(400.0, 200.0));
+        let wheel = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, 3.0),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        };
+        frame(&ctx, &mut session, &mut state, vec![over.clone(), wheel]);
+        for _ in 0..30 {
+            frame(&ctx, &mut session, &mut state, vec![over.clone()]);
+        }
+        wait(&mut session, &mut state, "got it");
+        assert!(session.screen_text().contains("E[<64;"), "{}", session.screen_text());
+        assert_eq!(session.term.lock().grid().display_offset(), 0, "the terminal itself did not scroll");
+    }
+
+    #[test]
+    fn the_wheel_goes_where_the_program_wants_it() {
+        let up = |mode, mods| wheel_action(mode, 2, (4, 9), mods);
+        let down = |mode| wheel_action(mode, -1, (4, 9), Modifiers::NONE);
+        // a shell: the terminal's own history
+        assert_eq!(up(TermMode::NONE, Modifiers::NONE), Wheel::History(2));
+        // a full-screen program without the mouse (less, an old vim): arrow keys
+        let alt = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
+        assert_eq!(up(alt, Modifiers::NONE), Wheel::Send(b"\x1b[A\x1b[A".to_vec()));
+        assert_eq!(down(alt | TermMode::APP_CURSOR), Wheel::Send(b"\x1bOB".to_vec()));
+        assert_eq!(up(TermMode::ALT_SCREEN, Modifiers::NONE), Wheel::Nothing, "the program turned that off");
+        // a program that asked for the mouse (Claude Code, vim with mouse=a, htop): wheel reports at
+        // the cell under the pointer, 1-based; SGR when asked for, else the old byte encoding
+        let sgr = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+        assert_eq!(up(sgr, Modifiers::NONE), Wheel::Send(b"\x1b[<64;5;10M\x1b[<64;5;10M".to_vec()));
+        assert_eq!(down(sgr | alt), Wheel::Send(b"\x1b[<65;5;10M".to_vec()), "reports win over arrow keys");
+        assert_eq!(up(sgr, Modifiers::CTRL), Wheel::Send(b"\x1b[<80;5;10M\x1b[<80;5;10M".to_vec()));
+        assert_eq!(down(TermMode::MOUSE_DRAG), Wheel::Send(vec![0x1b, b'[', b'M', 32 + 65, 32 + 5, 32 + 10]));
+        // Shift+wheel always scrolls the terminal's own history
+        assert_eq!(up(sgr | alt, Modifiers::SHIFT), Wheel::History(2));
+        // the old encoding cannot say columns past 223
+        assert_eq!(wheel_action(TermMode::MOUSE_REPORT_CLICK, 1, (300, 0), Modifiers::NONE), Wheel::Nothing);
     }
 
     #[test]

@@ -315,6 +315,52 @@ mod tests {
         assert_eq!((terminals.tabs.len(), terminals.active), (1, 0));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_mouse_wheel_scrolls_back_in_terminal_mode() {
+        use std::time::{Duration, Instant};
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut terminals = Terminals::default();
+        let mut settings = Settings::default();
+        let script = "i=0; while [ $i -lt 100 ]; do echo line$i; i=$((i+1)); done; sleep 5";
+        let shell =
+            ShellChoice { label: "sh".into(), program: "/bin/sh".into(), args: vec!["-c".into(), script.into()] };
+        terminals.open(&shell, dir.path(), &ctx);
+        let mut frame = |terminals: &mut Terminals, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 500.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| show(ui, terminals, dir.path(), &mut settings));
+            out.textures_delta.clear();
+        };
+        let start = Instant::now();
+        while !terminals.tabs[0].session.screen_text().contains("line99") {
+            frame(&mut terminals, vec![]);
+            assert!(start.elapsed() < Duration::from_secs(10), "no output");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let over = egui::Event::PointerMoved(egui::pos2(400.0, 300.0));
+        frame(&mut terminals, vec![over.clone()]);
+        for _ in 0..10 {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 3.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            };
+            frame(&mut terminals, vec![over.clone(), wheel]);
+        }
+        for _ in 0..30 {
+            frame(&mut terminals, vec![]);
+        }
+        let back = terminals.tabs[0].session.term.lock().grid().display_offset();
+        assert!(back > 0, "the wheel did not scroll back");
+    }
+
     #[test]
     fn a_shell_that_cannot_start_reports_why() {
         let ctx = egui::Context::default();
