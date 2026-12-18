@@ -1,7 +1,7 @@
 # Gitout
 
 A fast, native Git client for Linux, Windows and macOS, written in Rust with egui.
-Created by Alexander Tsanoff.
+Created by Alexander Tsanoff. Formerly called Oxigit.
 
 Gitout reads repositories with libgit2 and makes every change through your installed `git`, so hooks,
 credential helpers, signing and config behave exactly as they do in a terminal.
@@ -88,6 +88,11 @@ first time.
 app and choose **Open**. From a terminal, run `/Applications/Gitout.app/Contents/MacOS/gitout`.
 
 Pass repository paths as arguments to open them in tabs: `gitout ~/src/project`.
+
+**Upgrading from Oxigit:** install Gitout as above. On its first start it copies your Oxigit settings (open
+tabs, recent repositories, preferences), and if git is set up to use Oxigit as its diff or merge tool, it offers
+to switch that to Gitout. Then remove the old program; on Linux, `./install.sh` already removes an Oxigit
+install from `~/.local`.
 
 ## Building
 

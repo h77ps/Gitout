@@ -1,4 +1,4 @@
-# Oxigit: a cross-platform native Git client in Rust
+# Gitout: a cross-platform native Git client in Rust
 
 > **Progress tracking:** this file is the source of truth. Read it at the start of every session, and update the
 > checklists and "Next up" in every commit that changes what is done.
@@ -26,7 +26,8 @@ warnings`). Before every commit, run the local gates:
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
    error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, branch order by recent use, sidebar Collapse all / Expand all, branch multi-select (Ctrl/Shift+click) and Delete N branches, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), HEAD history (View menu, its right-click menu, live update after terminal commands), Terminal mode (Ctrl+` there and back, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
 3. **Undo (Phase 8):** all six steps done in code and tests; not yet clicked through (item 2).
-4. **Rename to Gitout (Phase 9):** planned; icon designed. Decide on the name clash, then 9.1.
+4. **Rename to Gitout (Phase 9):** 9.1 to 9.4 done. Left: 9.5 (rename the GitHub repository; ask first),
+   9.6 (release), 9.7 (check an upgrade on each OS). The local folder is still `oxigit`.
 5. **macOS release:** run `scripts/release-macos.sh` on a Mac. The script is written but has never been run.
 6. **Release process** (v0.1.0 to v0.12.0 done on 2026-12-18): `scripts/make-release.sh [minor|patch|major|X.Y.Z]`
    (`--dry-run` to preview) bumps the version (workspace, core, the app's dependency on core, `Cargo.lock`, this
@@ -59,9 +60,9 @@ Toolchain: Rust 1.99, git 2.56. egui/eframe 0.38.
 A Cargo workspace with a strict split between UI and git logic:
 
 ```
-oxigit/
+gitout/
   crates/
-    oxigit-core/       # no UI deps; unit + integration tested (tests/ builds throwaway repos)
+    gitout-core/       # no UI deps; unit + integration tested (tests/ builds throwaway repos)
       src/repo.rs      # Repo handle: open/discover, git2::Repository + workdir, CLI env
       src/cli.rs       # GitCli: runs `git`, captures output, streams progress, command log
       src/model.rs     # plain data: CommitInfo, BranchInfo, FileStatus, diffs, RepoState, TodoItem…
@@ -71,7 +72,7 @@ oxigit/
       src/patch.rs     # hunk/line patch generation for partial staging
       src/undo.rs      # undo journal: before/after ref states, undo_check, Op::Undo
       src/helper.rs    # --sequence-editor helper mode
-    oxigit-app/        # eframe binary (package name `oxigit`)
+    gitout-app/        # eframe binary (package name `gitout`)
       src/main.rs      # dispatches helper modes (--sequence-editor, --askpass), then the window
       src/app.rs       # top-level app, tabs, global dialogs (open/clone/init), settings window, toasts
       src/tab.rs       # per-repo tab state; Action enum handled once per frame
@@ -87,7 +88,7 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
 ### Design points
 - **Threading:** each repo tab owns a worker thread. The UI sends requests and drains responses every frame,
   calling `request_repaint` when results arrive. Long operations stream progress lines into the command log.
-- **One executable, several modes:** git gets `GIT_SEQUENCE_EDITOR="<oxigit-exe> --sequence-editor"`, and
+- **One executable, several modes:** git gets `GIT_SEQUENCE_EDITOR="<gitout-exe> --sequence-editor"`, and
   `--askpass` opens a small password prompt for credentials.
 - **Repo state awareness:** while a merge, rebase, cherry-pick or revert is in progress, a banner shows
   Continue / Skip / Abort and the conflicted files.
@@ -248,15 +249,15 @@ tab. External tools stay available from context menus.
   Asks before closing with unsaved changes. Opened by double-click or "Resolve…" in the Conflicts list, and from
   the conflict banner; "Open in external merge tool" stays in the menu. Seen in screenshots (dark and light,
   before and after applying); render and keyboard tests; not yet clicked or typed into by hand.
-- [x] Git's own tools (`standalone.rs`, `oxigit_core::gittools`): `oxigit --difftool LOCAL REMOTE [PATH]` and
-  `oxigit --mergetool BASE LOCAL REMOTE MERGED` open a window with just that tool (theme and zoom from
+- [x] Git's own tools (`standalone.rs`, `gitout_core::gittools`): `gitout --difftool LOCAL REMOTE [PATH]` and
+  `gitout --mergetool BASE LOCAL REMOTE MERGED` open a window with just that tool (theme and zoom from
   Settings; no external-tool buttons). The merge tool writes MERGED and exits 0 only after "Save and mark
-  resolved", otherwise 1 (`trustExitCode`). Inside a repo the columns get branch names. Settings → "Use Oxigit
+  resolved", otherwise 1 (`trustExitCode`). Inside a repo the columns get branch names. Settings → "Use Gitout
   as git's diff and merge tool…" shows the `git config --global` commands, then runs them (optionally also
   setting `diff.tool` / `merge.tool`). Integration tests run real `git difftool` / `git mergetool` through the
-  registered command. Checked in the running app with a scratch global config: `git mergetool --tool=oxigit`
+  registered command. Checked in the running app with a scratch global config: `git mergetool --tool=gitout`
   opened the merge window on the conflicted file, and closing it without resolving left the file conflicted;
-  `git difftool --tool=oxigit` opened the diff window.
+  `git difftool --tool=gitout` opened the diff window.
 - [x] Choosing which conflict to resolve: the merge tool's file name is a menu of every conflicted file both
   sides changed (switching with unsaved edits asks "Discard and open …"), and once the open file is resolved a
   "Next: …" button opens the next one. The merge banner's button becomes a "Resolve in merge tool" menu when
@@ -307,7 +308,7 @@ tab. External tools stay available from context menus.
 
 ### Phase 8: Undo
 
-Goal: Ctrl+Z, or the toolbar's Undo button, reverses the last thing done in Oxigit (commit, amend, merge,
+Goal: Ctrl+Z, or the toolbar's Undo button, reverses the last thing done in Gitout (commit, amend, merge,
 rebase, squash, cherry-pick, revert, pull, reset, checkout, discard, branch/tag/stash changes). Before it does
 anything, it says what it will do ("Undo: Merge feature into main").
 
@@ -396,31 +397,31 @@ terminal are not in the journal; for those, see the reflog viewer below.
 **Decided (2026-12-18):** the journal is not kept across restarts; no un-push; no snapshots before
 checkouts.
 
-### Phase 9: Rename to Gitout (planned, not started)
+### Phase 9: Rename to Gitout
 
 Goal: the app is called **Gitout** (binary `gitout`) everywhere, with a new icon, and people upgrading
 keep their settings and their git difftool/mergetool setup. The name appears about 380 times in about 80
 files; most of it is mechanical, but a few places are stored on users' machines and need migrating.
 
-**New icon (done, not yet applied):** `packaging/icon/gitout.svg` (64 px and up: a branch leaves the bottom
+**New icon (applied in 9.3):** `packaging/icon/gitout.svg` (64 px and up: a branch leaves the bottom
 commit and exits through the right edge of the tile, "git out") and `gitout-small.svg` (16 to 48 px: the same
 mark inside a full tile, heavier strokes). `packaging/icon/preview.png` shows both on light and dark.
 `scripts/make-icons.sh [OUT_DIR]` renders `icon.png` (512) and `icon.ico` (16-256) with ImageMagick; tried
-into a scratch folder, not yet run over `assets/`.
+into a scratch folder, then run over `assets/` in 9.3.
 
 **Name check (2026-12-18):** "gitout" is already used by Jake Wharton's GitHub backup tool (the `gitout`
 crate on crates.io, Docker image `jakewharton/gitout`), a NuGet .NET tool "GitOut", and an npm package.
-Oxigit is not published to any of these, so nothing blocks the rename, but searches will mix them up. Decide
-before starting: keep "Gitout", or a variant that is free.
+Oxigit is not published to any of these, so nothing blocks the rename, but searches will mix them up.
+Decided 2026-12-18: keep "Gitout".
 
 Steps (each a commit; gates after each):
-- [ ] 9.1 Code: `git mv` the crates to `crates/gitout-core` and `crates/gitout-app`; packages `gitout-core`
+- [x] 9.1 Code: `git mv` the crates to `crates/gitout-core` and `crates/gitout-app`; packages `gitout-core`
   and `gitout`, library `gitout_core` (every `use oxigit_core`), binaries `gitout` and `gitout-helper`,
   `OxigitApp` → `GitoutApp`, every "Oxigit" the user sees (window title, About, dialogs, toasts, README text
   in-app), egui ids and thread names. Environment variables `OXIGIT_ASKPASS` / `OXIGIT_TODO_FILE` and the
   temporary files under `.git` (`oxigit/`, `oxigit-snapshot-index`, `oxigit-restore-index`) are only shared
   between processes of one build: rename them.
-- [ ] 9.2 Migration (tests first):
+- [x] 9.2 Migration (tests first):
   - Settings: eframe stores them in a folder named after the app (`~/.local/share/oxigit/app.ron` on Linux,
     `~/Library/Application Support/Oxigit` on macOS, `%APPDATA%\Oxigit\data` on Windows). On start, if the
     Gitout folder has no settings and the Oxigit one does, copy them over (use `eframe::storage_dir`). Keep
@@ -429,14 +430,21 @@ Steps (each a commit; gates after each):
     `diff.tool`/`merge.tool = oxigit` into the global config, pointing at the old binary. When those exist,
     offer once to register Gitout instead and remove the `oxigit` entries. Also, settings that name the tool
     "oxigit" become "gitout".
-- [ ] 9.3 Packaging: `with_app_id("gitout")` and a matching `gitout.desktop` (Linux window grouping),
+- [x] 9.3 Packaging: `with_app_id("gitout")` and a matching `gitout.desktop` (Linux window grouping),
   `install.sh` installs `gitout*` and removes an old `~/.local` Oxigit install. macOS `Gitout.app`,
   bundle id `org.gitout.Gitout`, `gitout.icns`. Windows `gitout.exe`, ProductName "Gitout". Archive names in
   `release.sh`, `release-macos.sh`, `make-release.sh` and `.github/workflows/release.yml`. Regenerate
   `THIRD_PARTY_NOTICES.md` and `third_party.txt`. Run `scripts/make-icons.sh` (and point its default at the
   new assets folder).
-- [ ] 9.4 Docs: README (name, install paths, "Gitout, formerly Oxigit" note), this file, the try scripts,
+- [x] 9.4 Docs: README (name, install paths, "Gitout, formerly Oxigit" note), this file, the try scripts,
   and the copyright line in `LICENSE-MIT` ("The Oxigit authors").
+- Done (2026-12-18): one mechanical commit (`git mv` of the crates, the helper binary and the desktop file;
+  OXIGIT/Oxigit/oxigit replaced in 69 tracked files; notices regenerated; `make-icons.sh` run). Then
+  `migrate.rs`: `copy_old_settings` in `main` before eframe loads storage (tested on a hand-made Oxigit
+  `app.ron` with the real binary: copied byte for byte), `load_settings` falls back to `oxigit_settings`,
+  `rename_tools`, and a one-time "Oxigit is now Gitout" prompt (`Settings::old_tools_offered`) that runs core
+  `gittools::replace_old_registration` (2 core tests with a scratch global config). `install.sh` removes an
+  old `~/.local` Oxigit install (tried with a scratch PREFIX). Release scripts are renamed but not yet run.
 - [ ] 9.5 Repository (ask first, outward-facing): rename the GitHub repository `Oxigit` → `Gitout` (GitHub
   redirects the old URLs; update `origin`), optionally the local folder (Claude's project memory is keyed to
   the folder path and would need moving).
@@ -446,13 +454,13 @@ Steps (each a commit; gates after each):
   upgrade on each OS keeps settings and recent repositories; difftool/mergetool work after re-registering.
 
 ## Verification
-- [x] **Core integration tests** (`crates/oxigit-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs
+- [x] **Core integration tests** (`crates/gitout-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs
   squash merge, conflict resolve/continue/abort, rebase incl. conflicts/skip/autostash, interactive rebase
   (reorder + squash + reword + drop, fixup, edit stop, from root), reset modes, revert, cherry-pick, stash round
   trip, tags, worktree add/remove/prune (including from a remote branch, fetched when missing), compare (ahead/behind, three-dot diff, unrelated histories), external diff/merge tools via fake tools in git config, push/fetch/force-with-lease against a local bare remote.
 - [x] **Graph unit tests:** linear, branch/merge, octopus.
 - [x] **App unit tests** (87): theme, settings, editor launch, side-by-side rows, diff tool navigation, merge state, merge view, branch order, dialogs, file tree, rebase editor, compare view/state, worker, watcher, highlighting, utilities.
-- [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p oxigit` on a real repo: branch, commit, merge with a conflict,
+- [~] **Manual end-to-end** (launch + live refresh verified; click-through pending) with `cargo run -p gitout` on a real repo: branch, commit, merge with a conflict,
   interactive rebase, add a worktree, push to a local bare remote, then run the same commands in a terminal and
   confirm the UI refreshes on its own.
 - [x] **Local gates** (fmt, clippy `-D warnings`, tests) pass on Linux.
