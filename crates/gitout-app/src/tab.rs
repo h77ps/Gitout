@@ -100,6 +100,9 @@ pub enum Action {
     SetFilePicks(Vec<String>),
     /// Show a change group's tab (the commit button then commits that group), or "Changes" (`None`).
     ShowGroup(Option<String>),
+    /// While History shows one history: show this branch's (a full ref, like `refs/heads/feature`), or
+    /// HEAD's (`None`).
+    FollowBranch(Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -369,6 +372,8 @@ pub struct RepoTab {
     pub change_order: Vec<String>,
     /// The change group whose tab is shown (the commit button commits it); `None`: "Changes".
     pub group_tab: Option<String>,
+    /// The branch whose history History shows while it shows one history (a full ref); `None`: HEAD's.
+    pub history_branch: Option<String>,
     pub log_limit: usize,
     pub busy: Option<String>,
     pub progress: Option<String>,
@@ -435,6 +440,7 @@ impl RepoTab {
             file_picks: Default::default(),
             change_order: Vec::new(),
             group_tab: None,
+            history_branch: None,
             log_limit: settings.log_limit,
             busy: None,
             progress: None,
@@ -467,6 +473,13 @@ impl RepoTab {
             Response::Snapshot(s) => {
                 self.snapshot = Some(*s);
                 self.revalidate_selected_change();
+                // a branch checked out is HEAD, and a branch deleted has no history: back to HEAD's
+                if let (Some(b), Some(s)) = (&self.history_branch, &self.snapshot)
+                    && !following_makes_sense(s, b)
+                {
+                    self.history_branch = None;
+                    self.send(Request::FollowBranch(None));
+                }
                 if self.show_reflog {
                     self.send(Request::LoadReflog);
                 }
@@ -810,6 +823,12 @@ impl RepoTab {
                     self.file_picks.anchor = paths.first().cloned();
                     self.file_picks.picked = paths.into_iter().collect();
                 }
+                Action::FollowBranch(branch) => {
+                    if branch != self.history_branch {
+                        self.history_branch = branch.clone();
+                        self.send(Request::FollowBranch(branch));
+                    }
+                }
                 Action::ShowGroup(group) => {
                     if group != self.group_tab {
                         self.file_picks.picked.clear();
@@ -963,6 +982,17 @@ pub fn clean_error(e: &str) -> String {
     s
 }
 
+/// Whether History can follow `branch` (a full ref) rather than HEAD: it exists and is not HEAD.
+fn following_makes_sense(snap: &gitout_core::model::RepoSnapshot, branch: &str) -> bool {
+    let mut all = snap.branches.iter().chain(snap.remotes.iter().flat_map(|r| &r.branches));
+    all.any(|b| b.full_ref == branch && !b.is_head)
+}
+
+/// The branch name to show for a full ref: `feature`, `origin/feature`.
+pub fn branch_name(full_ref: &str) -> &str {
+    full_ref.strip_prefix("refs/heads/").or_else(|| full_ref.strip_prefix("refs/remotes/")).unwrap_or(full_ref)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -975,6 +1005,72 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
             tab.poll();
         }
+    }
+
+    /// Polls until the log's newest commit is `subject`.
+    fn wait_for_log(tab: &mut RepoTab, subject: &str) {
+        let start = std::time::Instant::now();
+        while tab.log.as_ref().and_then(|l| l.commits.first()).map(|c| c.summary.as_str()) != Some(subject) {
+            let now = tab.log.as_ref().and_then(|l| l.commits.first()).map(|c| c.summary.clone());
+            assert!(start.elapsed().as_secs() < 20, "log starts at {now:?}, not {subject}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            tab.poll();
+        }
+    }
+
+    #[test]
+    fn history_follows_the_branch_picked_and_goes_back_to_head() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let ctx = egui::Context::default();
+        let mut tab = crate::views::repo::tests::tab_on_repo(dir.path(), &ctx);
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["checkout", "-q", "-b", "feature"]);
+        std::fs::write(dir.path().join("f.txt"), "f\n").unwrap();
+        git(&["add", "f.txt"]);
+        git(&["commit", "-q", "-m", "on feature"]);
+        git(&["checkout", "-q", "main"]);
+        let settings = Settings::default();
+        let go = |tab: &mut RepoTab, a: Action| tab.apply(vec![a], &ctx, &settings);
+        go(&mut tab, Action::Refresh);
+        wait_for_log(&mut tab, "a");
+
+        go(&mut tab, Action::FollowBranch(Some("refs/heads/feature".into())));
+        assert_eq!(tab.history_branch.as_deref(), Some("refs/heads/feature"));
+        wait_for_log(&mut tab, "on feature");
+        assert!(!tab.log.as_ref().unwrap().commits.iter().any(|c| c.summary == "b"), "only feature's history");
+
+        go(&mut tab, Action::FollowBranch(None));
+        wait_for_log(&mut tab, "a");
+
+        // checking out the branch followed: it is HEAD now, so History follows HEAD again
+        go(&mut tab, Action::FollowBranch(Some("refs/heads/feature".into())));
+        git(&["checkout", "-q", "feature"]);
+        go(&mut tab, Action::Refresh);
+        wait_for_log(&mut tab, "on feature");
+        let start = std::time::Instant::now();
+        while tab.history_branch.is_some() {
+            assert!(start.elapsed().as_secs() < 20, "still following {:?}", tab.history_branch);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            tab.poll();
+        }
+
+        // a followed branch that is deleted: back to HEAD
+        git(&["checkout", "-q", "main"]);
+        go(&mut tab, Action::FollowBranch(Some("refs/heads/feature".into())));
+        wait_for_log(&mut tab, "on feature");
+        git(&["branch", "-q", "-D", "feature"]);
+        go(&mut tab, Action::Refresh);
+        wait_for_log(&mut tab, "a");
+        assert_eq!(tab.history_branch, None);
     }
 
     #[test]

@@ -179,6 +179,11 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
     tab.sidebar_collapse_nested = fold.collapse_nested;
 }
 
+/// History follows a branch clicked (while it shows one history), or HEAD again for the branch checked out.
+fn follow(b: &gitout_core::model::BranchInfo) -> Action {
+    Action::FollowBranch((!b.is_head).then(|| b.full_ref.clone()))
+}
+
 fn select_commit(id: &str, actions: &mut Vec<Action>) {
     actions.push(Action::SelectCommit(id.to_string()));
     actions.push(Action::ShowView(View::History));
@@ -317,6 +322,7 @@ fn branches(
                 let m = ui.input(|i| i.modifiers);
                 let BranchPicks { picked, anchor } = picks;
                 if pick_click(picked, anchor, &order, &current, &b.name, m.command, m.shift) {
+                    actions.push(follow(b));
                     select_commit(&b.target, actions);
                 }
             }
@@ -498,6 +504,7 @@ fn remotes(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, acti
                             local_name: local.clone(),
                         });
                         if r.clicked() {
+                            actions.push(follow(b));
                             select_commit(&b.target, actions);
                         }
                         if r.double_clicked() {
@@ -900,6 +907,20 @@ mod tests {
             summary: String::new(),
             last_used: 0,
         }
+    }
+
+    #[test]
+    fn clicking_a_branch_follows_it_and_the_current_one_goes_back_to_head() {
+        let other = BranchInfo { full_ref: "refs/heads/feat".into(), is_head: false, ..branch(None) };
+        let current = BranchInfo { full_ref: "refs/heads/main".into(), ..branch(None) };
+        let remote = BranchInfo { full_ref: "refs/remotes/origin/feat".into(), is_head: false, ..branch(None) };
+        let followed = |b| match follow(b) {
+            Action::FollowBranch(f) => f,
+            a => panic!("{a:?}"),
+        };
+        assert_eq!(followed(&other).as_deref(), Some("refs/heads/feat"));
+        assert_eq!(followed(&remote).as_deref(), Some("refs/remotes/origin/feat"));
+        assert_eq!(followed(&current), None, "HEAD");
     }
 
     #[test]

@@ -31,22 +31,32 @@ pub(crate) fn commit_info_from(c: &Commit) -> CommitInfo {
 impl Repo {
     /// History of all local branches, remote branches, tags and HEAD.
     pub fn log(&self, limit: usize) -> Result<LogData> {
-        self.log_with(limit, true, false)
+        self.log_with(limit, true, None)
     }
 
     /// History of local branches, tags and HEAD, plus remote branches when `remotes` is set. Without
     /// them, commits only remote branches reach are left out, and so are remote branch labels.
-    /// With `head_only`, only the history of HEAD: other branches and tags only label its commits.
-    pub fn log_with(&self, limit: usize, remotes: bool, head_only: bool) -> Result<LogData> {
+    /// With `only` (`HEAD`, or a ref such as `refs/heads/feature`), only the history of that commit:
+    /// other branches and tags only label its commits. A ref that does not exist is an error.
+    pub fn log_with(&self, limit: usize, remotes: bool, only: Option<&str>) -> Result<LogData> {
         let repo = self.git2()?;
         let mut walk = repo.revwalk()?;
         walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
+        let head_only = only.is_some();
         let mut any = false;
-        if let Ok(h) = repo.head()
-            && let Some(t) = h.target()
-        {
-            walk.push(t)?;
-            any = true;
+        match only {
+            None | Some("HEAD") => {
+                if let Ok(h) = repo.head()
+                    && let Some(t) = h.target()
+                {
+                    walk.push(t)?;
+                    any = true;
+                }
+            }
+            Some(start) => {
+                walk.push(repo.revparse_single(start)?.peel_to_commit()?.id())?;
+                any = true;
+            }
         }
         let mut labels: HashMap<String, Vec<RefLabel>> = HashMap::new();
         let head_ref = repo.head().ok().map(|h| lossy(h.name_bytes()));

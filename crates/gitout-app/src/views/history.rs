@@ -192,7 +192,11 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
 
 fn table(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        head_toggle(ui, &mut settings.history_head_only);
+        let following = tab.history_branch.as_deref().map(crate::tab::branch_name);
+        if head_toggle(ui, &mut settings.history_head_only, following) && following.is_some() {
+            // all branches, or HEAD's history again
+            actions.push(Action::FollowBranch(None));
+        }
         remote_toggle(ui, &mut settings.history_remotes, settings.history_head_only);
         ui.add(
             egui::TextEdit::singleline(&mut tab.history_filter)
@@ -242,9 +246,11 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut 
         // e.g. another branch clicked in the sidebar: its commit is not on HEAD's history
         ui.horizontal(|ui| {
             ui.label(RichText::new(egui_phosphor::regular::INFO).color(theme::WARNING));
-            ui.label("The selected commit is not on the history of HEAD.");
+            let of = tab.history_branch.as_deref().map(crate::tab::branch_name).unwrap_or("HEAD");
+            ui.label(format!("The selected commit is not on the history of {of}."));
             if ui.small_button("Show all branches").clicked() {
                 settings.history_head_only = false;
+                actions.push(Action::FollowBranch(None));
                 tab.scroll_to_selected = true;
             }
         });
@@ -283,16 +289,36 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut 
 }
 
 /// Shows only the history of HEAD, or of every branch (highlighted while only HEAD's is shown).
-fn head_toggle(ui: &mut Ui, head_only: &mut bool) {
+/// Shows one history (HEAD's, or the branch clicked in the sidebar) or every branch's. Returns whether it
+/// was clicked.
+fn head_toggle(ui: &mut Ui, head_only: &mut bool, following: Option<&str>) -> bool {
+    let (label, hover) = head_toggle_text(*head_only, following);
     let r = ui
-        .add(crate::theme::toggle_button(egui_phosphor::regular::GIT_BRANCH, "HEAD only", *head_only).small())
-        .on_hover_text(if *head_only {
-            "Showing only the history of HEAD (the current branch): click to show every branch"
-        } else {
-            "Showing every branch: click to show only the history of HEAD"
-        });
+        .add(crate::theme::toggle_button(egui_phosphor::regular::GIT_BRANCH, &label, *head_only).small())
+        .on_hover_text(hover);
     if r.clicked() {
         *head_only = !*head_only;
+    }
+    r.clicked()
+}
+
+/// The label and hover text of the one-history button; `following` is the branch followed instead of HEAD.
+fn head_toggle_text(head_only: bool, following: Option<&str>) -> (String, String) {
+    match (head_only, following) {
+        (true, Some(b)) => (
+            format!("{b} only"),
+            format!(
+                "Showing only the history of {b} (the branch clicked in the sidebar). Click the current branch \
+                 to go back to HEAD's, or here to show every branch"
+            ),
+        ),
+        (true, None) => (
+            "HEAD only".into(),
+            "Showing only the history of HEAD (the current branch); click a branch in the sidebar to show \
+             its history instead, or here to show every branch"
+                .into(),
+        ),
+        (false, _) => ("HEAD only".into(), "Showing every branch: click to show only the history of HEAD".into()),
     }
 }
 
@@ -647,6 +673,17 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_one_history_button_names_the_branch_followed() {
+        assert_eq!(head_toggle_text(true, None).0, "HEAD only");
+        let (label, hover) = head_toggle_text(true, Some("origin/feature"));
+        assert_eq!(label, "origin/feature only");
+        assert!(hover.contains("history of origin/feature"), "{hover}");
+        assert_eq!(head_toggle_text(false, Some("feature")).0, "HEAD only", "every branch: nothing followed");
+        assert_eq!(crate::tab::branch_name("refs/remotes/origin/feature"), "origin/feature");
+        assert_eq!(crate::tab::branch_name("refs/heads/a/b"), "a/b");
+    }
 
     #[test]
     fn columns_fill_the_width_and_keep_minimums_when_narrow() {

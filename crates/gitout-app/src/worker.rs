@@ -19,6 +19,9 @@ use gitout_core::textdiff::{self, SideBySide};
 pub enum Request {
     /// Reload snapshot and history.
     Refresh,
+    /// The branch (a full ref, like `refs/heads/feature`) whose history the log shows while it shows one
+    /// history; `None` is HEAD's.
+    FollowBranch(Option<String>),
     LoadCommit {
         id: String,
     },
@@ -340,6 +343,7 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
     };
     // ops go through the journal, so they can be undone
     let mut journal = UndoJournal::default();
+    let mut follow: Option<String> = None;
     while let Ok(first) = rx.recv() {
         // Coalesce queued requests: one refresh per batch, after any ops.
         let mut batch = vec![first];
@@ -348,6 +352,10 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
         for req in batch {
             match req {
                 Request::Refresh => refresh = true,
+                Request::FollowBranch(b) => {
+                    refresh |= b != follow && opts.log_head_only;
+                    follow = b;
+                }
                 Request::SetOptions(o) => {
                     refresh |= o.log_limit != opts.log_limit
                         || o.log_remotes != opts.log_remotes
@@ -453,7 +461,15 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                 Ok(s) => send(Response::Snapshot(Box::new(s))),
                 Err(e) => send(Response::Error(e.to_string())),
             }
-            match repo.log_with(opts.log_limit, opts.log_remotes, opts.log_head_only) {
+            let only = opts.log_head_only.then(|| follow.as_deref().unwrap_or("HEAD"));
+            let log = match repo.log_with(opts.log_limit, opts.log_remotes, only) {
+                // the followed branch is gone: HEAD's history, until the tab notices
+                Err(_) if only != Some("HEAD") && opts.log_head_only => {
+                    repo.log_with(opts.log_limit, opts.log_remotes, Some("HEAD"))
+                }
+                l => l,
+            };
+            match log {
                 Ok(l) => send(Response::Log(Box::new(l))),
                 Err(e) => send(Response::Error(e.to_string())),
             }

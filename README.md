@@ -20,7 +20,8 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 - Commit, amend and sign-off (signing follows your git config); **uncommit** the last commit, its changes back
   as staged files
 - History with a commit graph, search by message, author or SHA, commit details and diffs. It shows the
-  history of HEAD (the current branch) by default; one click shows every branch, another hides remote
+  history of HEAD (the current branch) by default; click another branch in the sidebar to show its history
+  instead (the current branch goes back to HEAD's). One click shows every branch, another hides remote
   branches
 - Diffs unified or side by side, with syntax highlighting
 

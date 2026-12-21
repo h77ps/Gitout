@@ -252,9 +252,9 @@ fn log_can_leave_out_remote_branches() {
     let all = t.repo.log(100).unwrap();
     assert!(subjects(&all).contains(&s("only on the remote")));
     assert!(remote_labels(&all) >= 2, "origin/main and origin/elsewhere");
-    assert_eq!(subjects(&all), subjects(&t.repo.log_with(100, true, false).unwrap()));
+    assert_eq!(subjects(&all), subjects(&t.repo.log_with(100, true, None).unwrap()));
 
-    let local = t.repo.log_with(100, false, false).unwrap();
+    let local = t.repo.log_with(100, false, None).unwrap();
     assert!(!subjects(&local).contains(&s("only on the remote")));
     assert_eq!(remote_labels(&local), 0);
     assert_eq!(local.graph.len(), local.commits.len());
@@ -272,10 +272,10 @@ fn log_can_show_only_the_history_of_head() {
     let subjects = |l: &LogData| l.commits.iter().map(|c| c.summary.clone()).collect::<Vec<_>>();
     let label_names = |l: &LogData| l.labels.values().flatten().map(|r| r.name.clone()).collect::<Vec<_>>();
 
-    let all = t.repo.log_with(100, true, false).unwrap();
+    let all = t.repo.log_with(100, true, None).unwrap();
     assert!(subjects(&all).contains(&s("only on feature")));
 
-    let head = t.repo.log_with(100, true, true).unwrap();
+    let head = t.repo.log_with(100, true, Some("HEAD")).unwrap();
     assert_eq!(subjects(&head)[0], "on main");
     assert!(!subjects(&head).contains(&s("only on feature")), "other branches' commits are left out");
     assert_eq!(head.graph.len(), head.commits.len());
@@ -291,9 +291,30 @@ fn log_can_show_only_the_history_of_head() {
 
     // detached HEAD: its own history
     t.git(&["checkout", "-q", "--detach", "feature"]);
-    let detached = t.repo.log_with(100, false, true).unwrap();
+    let detached = t.repo.log_with(100, false, Some("HEAD")).unwrap();
     assert_eq!(subjects(&detached)[0], "only on feature");
     assert!(!subjects(&detached).contains(&s("on main")));
+}
+
+#[test]
+fn log_can_show_only_the_history_of_another_branch() {
+    let (t, _r) = with_remote();
+    t.git(&["checkout", "-q", "-b", "feature"]);
+    t.commit_file("f.txt", "f\n", "only on feature");
+    t.git(&["checkout", "-q", "main"]);
+    t.commit_file("m.txt", "m\n", "on main");
+    t.git(&["push", "-q", "origin", "feature"]);
+    let subjects = |l: &LogData| l.commits.iter().map(|c| c.summary.clone()).collect::<Vec<_>>();
+
+    for start in ["refs/heads/feature", "refs/remotes/origin/feature"] {
+        let feature = t.repo.log_with(100, true, Some(start)).unwrap();
+        assert_eq!(subjects(&feature)[0], "only on feature", "{start}");
+        assert!(!subjects(&feature).contains(&s("on main")), "{start}: HEAD's own commits are left out");
+        assert_eq!(feature.graph.len(), feature.commits.len());
+        let names: Vec<String> = feature.labels.values().flatten().map(|r| r.name.clone()).collect();
+        assert!(names.contains(&s("feature")) && !names.contains(&s("main")), "{start}: {names:?}");
+    }
+    assert!(t.repo.log_with(100, true, Some("refs/heads/gone")).is_err(), "a branch that is gone");
 }
 
 #[test]

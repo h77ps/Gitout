@@ -493,6 +493,13 @@ Steps (each a commit; gates after each):
   HEAD alone and keeps only the labels of commits it shows (1 core test). Selecting a commit that is not on
   HEAD's history (a branch clicked in the sidebar) shows a notice with "Show all branches", which then scrolls
   to it. Not yet clicked through.
+- [x] Clicking another branch in the sidebar (local or remote) makes History follow that branch instead of
+  HEAD; clicking the current branch goes back to HEAD. The button then reads "feature only". Core
+  `log_with(limit, remotes, only: Option<&str>)`: `None` every branch, `Some("HEAD")` or a full ref one
+  history (1 core test). Per tab: `RepoTab::history_branch`, `Action::FollowBranch`, worker
+  `Request::FollowBranch` (falls back to HEAD's history when the branch is gone). Checking out the branch
+  followed, or deleting it, goes back to HEAD; switching to every branch stops following. Tags still only
+  jump to their commit. 3 app tests, one end to end on a real repo.
 
 ### Dialogs fit the window (2026-12-21)
 - [x] No dialog is bigger than the window it is in (the squash dialog ran off the bottom, buttons and all).
