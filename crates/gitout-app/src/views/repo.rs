@@ -58,57 +58,55 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &mut Settings, actions: &mut Ve
     let snap = tab.snapshot.as_ref();
     let current = snap.and_then(|s| s.branches.iter().find(|b| b.is_head));
     ui.horizontal(|ui| {
-        // The branch goes on the right first, so the buttons only get the space left over.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(s) = snap {
-                let head = match (&s.head.branch, s.head.detached) {
-                    (_, true) => format!("detached at {}", s.head.commit.as_deref().map(|c| &c[..7]).unwrap_or("?")),
-                    (Some(b), _) => b.clone(),
-                    (None, _) => "?".into(),
-                };
-                if let Some(b) = current {
-                    if b.behind > 0 {
-                        ui.label(RichText::new(format!("{} {}", icon::ARROW_DOWN, b.behind)).color(theme::WARNING));
-                    }
-                    if b.ahead > 0 {
-                        ui.label(RichText::new(format!("{} {}", icon::ARROW_UP, b.ahead)).color(theme::SUCCESS));
-                    }
-                }
-                let max = (ui.available_width() * 0.4).max(60.0);
-                ui.scope(|ui| {
-                    ui.set_max_width(max);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{}  {head}", icon::GIT_BRANCH)).family(theme::semibold()),
-                        )
+        // The branch comes first, on the left, so the buttons only get the space left over.
+        if let Some(s) = snap {
+            let head = match (&s.head.branch, s.head.detached) {
+                (_, true) => format!("detached at {}", s.head.commit.as_deref().map(|c| &c[..7]).unwrap_or("?")),
+                (Some(b), _) => b.clone(),
+                (None, _) => "?".into(),
+            };
+            let max = (ui.available_width() * 0.4).max(60.0);
+            ui.scope(|ui| {
+                ui.set_max_width(max);
+                ui.add(
+                    egui::Label::new(RichText::new(format!("{}  {head}", icon::GIT_BRANCH)).family(theme::semibold()))
                         .truncate(),
-                    )
-                    .on_hover_text(&head);
-                });
-                ui.add_space(8.0);
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                // Show labels only when they fit, judged by the width they took last time.
-                let editor = crate::editor::command(&settings.editor);
-                let full_id = egui::Id::unique(("toolbar_full_width", crate::editor::display_name(editor)));
-                let full: Option<f32> = ui.data(|d| d.get_temp(full_id));
-                let compact = full.is_some_and(|w| w > ui.available_width());
-                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                let left = ui.min_rect().left();
-                toolbar_buttons(ui, tab, snap, current, compact, settings, actions);
-                if !compact {
-                    let w = ui.min_rect().right() - left;
-                    ui.data_mut(|d| d.insert_temp(full_id, w));
-                }
-                if let Some(busy) = &tab.busy {
-                    ui.spinner();
-                    let text = match &tab.progress {
-                        Some(p) => format!("{busy}: {p}"),
-                        None => format!("{busy}…"),
-                    };
-                    ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
-                }
+                )
+                .on_hover_text(&head);
             });
+            if let Some(b) = current {
+                if b.ahead > 0 {
+                    ui.label(RichText::new(format!("{} {}", icon::ARROW_UP, b.ahead)).color(theme::SUCCESS))
+                        .on_hover_text(format!("{} commit(s) to push", b.ahead));
+                }
+                if b.behind > 0 {
+                    ui.label(RichText::new(format!("{} {}", icon::ARROW_DOWN, b.behind)).color(theme::WARNING))
+                        .on_hover_text(format!("{} commit(s) to pull", b.behind));
+                }
+            }
+            ui.separator();
+        }
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            // Show labels only when they fit, judged by the width they took last time.
+            let editor = crate::editor::command(&settings.editor);
+            let full_id = egui::Id::unique(("toolbar_full_width", crate::editor::display_name(editor)));
+            let full: Option<f32> = ui.data(|d| d.get_temp(full_id));
+            let compact = full.is_some_and(|w| w > ui.available_width());
+            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+            let left = ui.min_rect().left();
+            toolbar_buttons(ui, tab, snap, current, compact, settings, actions);
+            if !compact {
+                let w = ui.min_rect().right() - left;
+                ui.data_mut(|d| d.insert_temp(full_id, w));
+            }
+            if let Some(busy) = &tab.busy {
+                ui.spinner();
+                let text = match &tab.progress {
+                    Some(p) => format!("{busy}: {p}"),
+                    None => format!("{busy}…"),
+                };
+                ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
+            }
         });
     });
 }
@@ -411,4 +409,64 @@ fn command_log(ui: &mut Ui, tab: &mut RepoTab, show: &mut bool) {
 fn util_trim(s: &str) -> String {
     const MAX: usize = 20_000;
     if s.len() > MAX { format!("{}…", &s[..s.floor_char_boundary(MAX)]) } else { s.trim_end().to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tab on a fresh repository (branch `main`, one commit), once its snapshot has arrived.
+    fn tab_on_repo(dir: &std::path::Path, ctx: &egui::Context) -> RepoTab {
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "T"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-q", "-m", "a"]);
+        let mut tab = RepoTab::open(dir.to_path_buf(), &Settings::default(), ctx).unwrap();
+        let start = std::time::Instant::now();
+        while tab.snapshot.is_none() {
+            assert!(start.elapsed().as_secs() < 20, "no snapshot");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            tab.poll();
+        }
+        tab
+    }
+
+    /// Where the text containing `needle` is painted (its left edge), if anywhere.
+    fn text_x(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<f32> {
+        shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text().contains(needle) => Some(t.pos.x),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_current_branch_is_at_the_left_of_the_toolbar() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let ctx = egui::Context::default();
+        let tab = tab_on_repo(dir.path(), &ctx);
+        let mut settings = Settings::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 60.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| toolbar(ui, &tab, &mut settings, &mut Vec::new()));
+        out.textures_delta.clear();
+        let branch = text_x(&out.shapes, "main").expect("the branch is shown");
+        let fetch = text_x(&out.shapes, "Fetch").expect("the Fetch button is shown");
+        assert!(branch < fetch, "branch at {branch}, Fetch at {fetch}");
+        assert!(branch < 40.0, "the branch starts the toolbar (x = {branch})");
+    }
 }
