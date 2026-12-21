@@ -40,6 +40,8 @@ pub struct Settings {
     pub diff_wrap: bool,
     /// Include remote branches (their commits and labels) in history.
     pub history_remotes: bool,
+    /// Show only the history of HEAD (the current branch) instead of every branch.
+    pub history_head_only: bool,
     /// Command line of the shell new terminals run; empty uses the system's default shell.
     pub terminal_shell: String,
     /// What double-clicking a file in Changes does.
@@ -107,6 +109,7 @@ impl Default for Settings {
             diff_side_by_side: false,
             diff_wrap: false,
             history_remotes: true,
+            history_head_only: true,
             terminal_shell: String::new(),
             file_double_click: FileDoubleClick::default(),
             editor: String::new(),
@@ -170,6 +173,7 @@ impl Settings {
         Options {
             log_limit: self.log_limit,
             log_remotes: self.history_remotes,
+            log_head_only: self.history_head_only,
             context_lines: self.context_lines,
             dark: self.dark,
             highlight: self.highlight,
@@ -242,5 +246,6 @@ mod tests {
         assert!(!s.dark);
         assert_eq!(s.context_lines, 3);
         assert!(!s.change_groups, "change groups are off unless switched on");
+        assert!(s.history_head_only, "history shows HEAD's history unless switched");
     }
 }

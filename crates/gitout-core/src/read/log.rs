@@ -31,12 +31,13 @@ pub(crate) fn commit_info_from(c: &Commit) -> CommitInfo {
 impl Repo {
     /// History of all local branches, remote branches, tags and HEAD.
     pub fn log(&self, limit: usize) -> Result<LogData> {
-        self.log_with(limit, true)
+        self.log_with(limit, true, false)
     }
 
     /// History of local branches, tags and HEAD, plus remote branches when `remotes` is set. Without
     /// them, commits only remote branches reach are left out, and so are remote branch labels.
-    pub fn log_with(&self, limit: usize, remotes: bool) -> Result<LogData> {
+    /// With `head_only`, only the history of HEAD: other branches and tags only label its commits.
+    pub fn log_with(&self, limit: usize, remotes: bool, head_only: bool) -> Result<LogData> {
         let repo = self.git2()?;
         let mut walk = repo.revwalk()?;
         walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
@@ -70,8 +71,10 @@ impl Repo {
                 continue;
             };
             let Ok(commit) = r.peel_to_commit() else { continue };
-            let _ = walk.push(commit.id());
-            any = true;
+            if !head_only {
+                let _ = walk.push(commit.id());
+                any = true;
+            }
             labels.entry(commit.id().to_string()).or_default().push(RefLabel {
                 name: short.to_string(),
                 kind,
@@ -103,6 +106,11 @@ impl Repo {
             }
             let c = repo.find_commit(oid?)?;
             commits.push(commit_info_from(&c));
+        }
+        if head_only {
+            // labels of commits that are not shown
+            let shown: std::collections::HashSet<&str> = commits.iter().map(|c| c.id.as_str()).collect();
+            labels.retain(|id, _| shown.contains(id.as_str()));
         }
         let graph = graph::compute(commits.iter().map(|c| (c.id.as_str(), c.parents.as_slice())));
         Ok(LogData { commits, graph, labels, truncated })

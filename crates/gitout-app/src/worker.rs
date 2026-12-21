@@ -75,6 +75,8 @@ pub struct Options {
     pub log_limit: usize,
     /// Include remote branches in the log.
     pub log_remotes: bool,
+    /// Only the history of HEAD in the log.
+    pub log_head_only: bool,
     pub context_lines: u32,
     pub dark: bool,
     pub highlight: bool,
@@ -82,7 +84,14 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { log_limit: 5000, log_remotes: true, context_lines: 3, dark: true, highlight: true }
+        Options {
+            log_limit: 5000,
+            log_remotes: true,
+            log_head_only: true,
+            context_lines: 3,
+            dark: true,
+            highlight: true,
+        }
     }
 }
 
@@ -338,7 +347,9 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
             match req {
                 Request::Refresh => refresh = true,
                 Request::SetOptions(o) => {
-                    refresh |= o.log_limit != opts.log_limit || o.log_remotes != opts.log_remotes;
+                    refresh |= o.log_limit != opts.log_limit
+                        || o.log_remotes != opts.log_remotes
+                        || o.log_head_only != opts.log_head_only;
                     opts = o;
                 }
                 Request::Run(op) => {
@@ -440,7 +451,7 @@ fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response
                 Ok(s) => send(Response::Snapshot(Box::new(s))),
                 Err(e) => send(Response::Error(e.to_string())),
             }
-            match repo.log_with(opts.log_limit, opts.log_remotes) {
+            match repo.log_with(opts.log_limit, opts.log_remotes, opts.log_head_only) {
                 Ok(l) => send(Response::Log(Box::new(l))),
                 Err(e) => send(Response::Error(e.to_string())),
             }

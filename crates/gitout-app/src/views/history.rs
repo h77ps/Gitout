@@ -187,12 +187,13 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
             detail(&mut child, tab, settings, actions);
             ui.allocate_rect(rect, egui::Sense::hover());
         });
-    egui::CentralPanel::no_frame().show(ui, |ui| table(ui, tab, &mut settings.history_remotes, actions));
+    egui::CentralPanel::no_frame().show(ui, |ui| table(ui, tab, settings, actions));
 }
 
-fn table(ui: &mut Ui, tab: &mut RepoTab, remotes: &mut bool, actions: &mut Vec<Action>) {
+fn table(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        remote_toggle(ui, remotes);
+        head_toggle(ui, &mut settings.history_head_only);
+        remote_toggle(ui, &mut settings.history_remotes, settings.history_head_only);
         ui.add(
             egui::TextEdit::singleline(&mut tab.history_filter)
                 .hint_text(format!("{}  Search message, author or SHA", egui_phosphor::regular::MAGNIFYING_GLASS))
@@ -234,6 +235,20 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, remotes: &mut bool, actions: &mut Vec<A
         ui.spinner();
         return;
     };
+    if settings.history_head_only
+        && let Some(sel) = &tab.selected_commit
+        && !log.commits.iter().any(|c| &c.id == sel)
+    {
+        // e.g. another branch clicked in the sidebar: its commit is not on HEAD's history
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(egui_phosphor::regular::INFO).color(theme::WARNING));
+            ui.label("The selected commit is not on the history of HEAD.");
+            if ui.small_button("Show all branches").clicked() {
+                settings.history_head_only = false;
+                tab.scroll_to_selected = true;
+            }
+        });
+    }
     if log.commits.is_empty() {
         ui.centered_and_justified(|ui| ui.weak("No commits yet"));
         return;
@@ -267,14 +282,29 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, remotes: &mut bool, actions: &mut Vec<A
     });
 }
 
-/// Shows or hides remote branches in history (a highlighted button while they are shown).
-fn remote_toggle(ui: &mut Ui, remotes: &mut bool) {
+/// Shows only the history of HEAD, or of every branch (highlighted while only HEAD's is shown).
+fn head_toggle(ui: &mut Ui, head_only: &mut bool) {
+    let r = ui
+        .add(crate::theme::tool_button(egui_phosphor::regular::GIT_BRANCH, "HEAD only").selected(*head_only).small())
+        .on_hover_text(if *head_only {
+            "Showing only the history of HEAD (the current branch): click to show every branch"
+        } else {
+            "Showing every branch: click to show only the history of HEAD"
+        });
+    if r.clicked() {
+        *head_only = !*head_only;
+    }
+}
+
+/// Shows or hides remote branches in history (a highlighted button while they are shown). With only
+/// HEAD's history shown, it only shows or hides remote branch labels.
+fn remote_toggle(ui: &mut Ui, remotes: &mut bool, head_only: bool) {
     let r = ui
         .add(crate::theme::tool_button(egui_phosphor::regular::CLOUD, "Remote branches").selected(*remotes).small())
-        .on_hover_text(if *remotes {
-            "Showing remote branches: click to hide them and the commits only they reach"
-        } else {
-            "Remote branches are hidden: click to show them"
+        .on_hover_text(match (*remotes, head_only) {
+            (true, false) => "Showing remote branches: click to hide them and the commits only they reach",
+            (true, true) => "Showing remote branch labels on HEAD's history: click to hide them",
+            (false, _) => "Remote branches are hidden: click to show them",
         });
     if r.clicked() {
         *remotes = !*remotes;
@@ -320,13 +350,13 @@ fn rows(
         .column(Column::exact(date_w).clip(true))
         .column(Column::exact(sha_w))
         .auto_shrink([false, false]);
-    if tab.scroll_to_selected {
+    // stays pending while the commit is not loaded yet (e.g. history being reloaded with every branch)
+    if tab.scroll_to_selected
+        && let Some(sel) = &tab.selected_commit
+        && let Some(pos) = visible.iter().position(|&i| &log.commits[i].id == sel)
+    {
         tab.scroll_to_selected = false;
-        if let Some(sel) = &tab.selected_commit
-            && let Some(pos) = visible.iter().position(|&i| &log.commits[i].id == sel)
-        {
-            builder = builder.scroll_to_row(pos, Some(egui::Align::Center));
-        }
+        builder = builder.scroll_to_row(pos, Some(egui::Align::Center));
     }
     let selected = tab.selected_commit.clone();
     let picked = tab.picked.clone();

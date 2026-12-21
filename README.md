@@ -19,8 +19,9 @@ credential helpers, signing and config behave exactly as they do in a terminal.
   Group names are kept for reuse.
 - Commit, amend and sign-off (signing follows your git config); **uncommit** the last commit, its changes back
   as staged files
-- History with a commit graph, search by message, author or SHA, commit details and diffs, and an option to
-  hide remote branches
+- History with a commit graph, search by message, author or SHA, commit details and diffs. It shows the
+  history of HEAD (the current branch) by default; one click shows every branch, another hides remote
+  branches
 - Diffs unified or side by side, with syntax highlighting
 
 **Branches and the sidebar**

@@ -460,6 +460,14 @@ Steps (each a commit; gates after each):
 - [ ] 9.7 Verify: `grep -ri oxigit` finds only the migration code, its tests and the "formerly" notes; an
   upgrade on each OS keeps settings and recent repositories; difftool/mergetool work after re-registering.
 
+### History: HEAD only (2026-12-21)
+
+- [x] History shows only the history of HEAD by default (`Settings::history_head_only`, on); the "HEAD only"
+  button next to "Remote branches" shows every branch. Core `log_with(limit, remotes, head_only)` walks from
+  HEAD alone and keeps only the labels of commits it shows (1 core test). Selecting a commit that is not on
+  HEAD's history (a branch clicked in the sidebar) shows a notice with "Show all branches", which then scrolls
+  to it. Not yet clicked through.
+
 ### Phase 10: Change groups
 
 Goal: with a setting on (View → Settings → "Change groups", off by default; off, Changes is as before),
