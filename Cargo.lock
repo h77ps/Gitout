@@ -1441,6 +1441,7 @@ dependencies = [
  "egui-phosphor",
  "egui_extras",
  "gitout-core",
+ "log",
  "notify-debouncer-mini",
  "rfd",
  "serde",

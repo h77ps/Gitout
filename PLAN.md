@@ -491,6 +491,14 @@ Steps (each a commit; gates after each):
   HEAD's history (a branch clicked in the sidebar) shows a notice with "Show all branches", which then scrolls
   to it. Not yet clicked through.
 
+### Logging (2026-12-21)
+- [x] One `gitout.log` in the settings folder (`logging.rs`, on the `log` crate already in the build; no
+      new crates). Never larger than 10 MB: when a line would pass that, the oldest half is dropped (at a
+      line boundary, rewritten in place, so there is never a second file). Logs startup, repos opened, every git command
+      (result, time, git's error output when it fails; `user:password@` in URLs hidden), errors shown as
+      toasts, panics with a backtrace, and other crates' warnings. `GITOUT_LOG=debug` for more. Git's helper
+      modes (askpass, credentials) do not log. Settings > Log file > Show log folder.
+
 ### Phase 10: Change groups
 
 Goal: with a setting on (View → Settings → "Change groups", off by default; off, Changes is as before),

@@ -884,6 +884,23 @@ impl GitoutApp {
                     self.global = Some(GlobalDialog::RegisterTools { make_default: true });
                 }
                 ui.end_row();
+                if let Some(dir) = crate::logging::dir() {
+                    ui.label("Log file");
+                    let file = dir.join(crate::logging::FILE_NAME);
+                    if ui
+                        .button("Show log folder")
+                        .on_hover_text(format!(
+                            "{}\n\nAt most {} MB: when it is full, its oldest half is dropped.",
+                            file.display(),
+                            crate::logging::MAX_BYTES / (1024 * 1024),
+                        ))
+                        .clicked()
+                        && let Err(e) = crate::util::open_folder(&dir)
+                    {
+                        self.error_window = Some(format!("Cannot open {}: {e}", dir.display()));
+                    }
+                    ui.end_row();
+                }
             });
         });
         self.show_settings = open;

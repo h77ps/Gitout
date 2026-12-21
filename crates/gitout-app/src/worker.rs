@@ -293,7 +293,9 @@ impl Worker {
         {
             let tx = resp_tx.clone();
             let n = notify.clone();
+            let name = repo.name();
             repo.set_logger(Some(Arc::new(move |rec: &CommandRecord| {
+                crate::logging::log_command(&name, rec);
                 let _ = tx.send(Response::Command(rec.clone()));
                 n();
             })));

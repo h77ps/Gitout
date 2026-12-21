@@ -7,6 +7,7 @@ mod dialogs;
 mod editor;
 mod file_tree;
 mod highlight;
+mod logging;
 mod merge_state;
 mod migrate;
 mod settings;
@@ -40,6 +41,17 @@ fn main() -> eframe::Result {
         }
         None => {}
     }
+    // after the helper modes: git runs those, often, and they handle passwords
+    match logging::dir().and_then(|d| logging::init(&d)) {
+        Some(path) => log::info!(
+            "Gitout {} started on {} {} (log: {})",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            path.display()
+        ),
+        None => eprintln!("gitout: cannot open the log file; running without one"),
+    }
     let open: Vec<PathBuf> = args.iter().skip(1).filter(|a| !a.starts_with('-')).map(PathBuf::from).collect();
 
     let options = eframe::NativeOptions {
@@ -56,5 +68,14 @@ fn main() -> eframe::Result {
     };
     // Gitout was called Oxigit: its settings come along the first time
     let migrated = migrate::copy_old_settings("Gitout");
-    eframe::run_native("Gitout", options, Box::new(move |cc| Ok(Box::new(app::GitoutApp::new(cc, open, migrated)))))
+    let result = eframe::run_native(
+        "Gitout",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::GitoutApp::new(cc, open, migrated)))),
+    );
+    match &result {
+        Ok(()) => log::info!("Gitout closed"),
+        Err(e) => log::error!("Gitout stopped: {e}"),
+    }
+    result
 }

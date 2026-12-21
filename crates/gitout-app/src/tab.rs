@@ -382,7 +382,11 @@ pub struct RepoTab {
 
 impl RepoTab {
     pub fn open(path: PathBuf, settings: &Settings, ctx: &egui::Context) -> Result<RepoTab, String> {
-        let mut repo = Repo::open(&path).map_err(|e| e.to_string())?;
+        let mut repo = Repo::open(&path).map_err(|e| {
+            log::warn!("cannot open {}: {e}", path.display());
+            e.to_string()
+        })?;
+        log::info!("opened {}", path.display());
         repo.set_helper_exe(std::env::current_exe().ok());
         if let Ok(exe) = std::env::current_exe() {
             crate::askpass::configure(&mut repo, &exe);
@@ -626,7 +630,10 @@ impl RepoTab {
                     self.command_log.pop_front();
                 }
             }
-            Response::Error(e) => self.toasts.push(Toast::error(e)),
+            Response::Error(e) => {
+                log::warn!("{}: {e}", self.name);
+                self.toasts.push(Toast::error(e));
+            }
         }
     }
 

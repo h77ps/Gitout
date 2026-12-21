@@ -19,6 +19,7 @@ rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 syntect = "5.3.0"
 tracing = "0.1.45"
+log = "0.4.35"
 similar = "3.3.0"
 alacritty_terminal = { version = "0.26", default-features = false }
 

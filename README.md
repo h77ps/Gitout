@@ -51,6 +51,7 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 **Remotes and more**
 - Fetch, pull (rebase by default, or merge: a setting, and right-click Pull for the other) and push, with force-with-lease or force offered when a push is refused; a
   credentials prompt for HTTPS and SSH
+- A log file, `gitout.log`, never larger than 10 MB (Settings > Log file > Show log folder).
 - Stashes (with message, untracked files, keep index), tags (lightweight and annotated), remotes, worktrees
   (add, remove, lock, prune, open in a tab) and submodules (add, remove, update, update to latest)
 - A built-in **terminal** in the repository's folder, with several tabs and your choice of shell
