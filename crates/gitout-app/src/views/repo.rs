@@ -252,9 +252,8 @@ fn toolbar_buttons(
         }));
     }
     ui.separator();
-    let commands = tb(compact, icon::TERMINAL_WINDOW, "Commands")
-        .selected(settings.show_command_log)
-        .frame_when_inactive(settings.show_command_log);
+    let commands =
+        theme::toggle_button(icon::TERMINAL_WINDOW, if compact { "" } else { "Commands" }, settings.show_command_log);
     if ui.add(commands).on_hover_text("Show the git commands Gitout runs (Ctrl+`)").clicked() {
         settings.show_command_log = !settings.show_command_log;
     }

@@ -285,7 +285,7 @@ fn table(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut 
 /// Shows only the history of HEAD, or of every branch (highlighted while only HEAD's is shown).
 fn head_toggle(ui: &mut Ui, head_only: &mut bool) {
     let r = ui
-        .add(crate::theme::tool_button(egui_phosphor::regular::GIT_BRANCH, "HEAD only").selected(*head_only).small())
+        .add(crate::theme::toggle_button(egui_phosphor::regular::GIT_BRANCH, "HEAD only", *head_only).small())
         .on_hover_text(if *head_only {
             "Showing only the history of HEAD (the current branch): click to show every branch"
         } else {
@@ -300,7 +300,7 @@ fn head_toggle(ui: &mut Ui, head_only: &mut bool) {
 /// HEAD's history shown, it only shows or hides remote branch labels.
 fn remote_toggle(ui: &mut Ui, remotes: &mut bool, head_only: bool) {
     let r = ui
-        .add(crate::theme::tool_button(egui_phosphor::regular::CLOUD, "Remote branches").selected(*remotes).small())
+        .add(crate::theme::toggle_button(egui_phosphor::regular::CLOUD, "Remote branches", *remotes).small())
         .on_hover_text(match (*remotes, head_only) {
             (true, false) => "Showing remote branches: click to hide them and the commits only they reach",
             (true, true) => "Showing remote branch labels on HEAD's history: click to hide them",

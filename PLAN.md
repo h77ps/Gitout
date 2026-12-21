@@ -174,6 +174,9 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   Its warning outline (submodules needing an update) is painted inside the button (`theme::add_outlined`)
   instead of set as its stroke, which made it 1 px taller and clipped at the bottom of the toolbar (2026-12-21,
   1 test).
+- [x] On/off buttons (History's "HEAD only" and "Remote branches", the toolbar's "Commands") use
+  `theme::toggle_button`: a highlighted frame while on, flat while off. The history ones looked the same
+  either way (2026-12-21, 1 test).
 - [x] Settings: what double-clicking a file in Changes does (stage/unstage, open in the diff tool, nothing);
   UI scale is applied when the slider drag ends.
 - [x] History: the table fills the window and shrinks with it (description takes what is left, author/date

@@ -312,6 +312,12 @@ pub fn add_outlined(ui: &mut egui::Ui, button: egui::Button<'_>, color: Color32)
     r
 }
 
+/// A tool button that switches something on or off: highlighted (selected, with its frame) while on,
+/// flat like the other tool buttons while off.
+pub fn toggle_button<'a>(icon: &str, label: &str, on: bool) -> egui::Button<'a> {
+    tool_button(icon, label).selected(on).frame_when_inactive(on)
+}
+
 /// Frame for the toolbar and tab strip.
 pub fn toolbar_frame(ui: &egui::Ui) -> egui::Frame {
     let p = palette(ui.visuals().dark_mode);
@@ -334,6 +340,28 @@ pub fn kind_badge(ui: &mut egui::Ui, kind: gitout_core::model::ChangeKind) -> eg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Filled rectangles painted when `button` is drawn alone (a frame behind it, if any).
+    fn filled_rects(button: egui::Button<'static>) -> usize {
+        let ctx = egui::Context::default();
+        let mut button = Some(button);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            if let Some(b) = button.take() {
+                ui.add(b);
+            }
+        });
+        out.textures_delta.clear();
+        out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill != Color32::TRANSPARENT)).count()
+    }
+
+    #[test]
+    fn a_toggle_button_shows_whether_it_is_on() {
+        assert!(filled_rects(toggle_button("x", "HEAD only", true)) > 0, "on: a highlighted frame");
+        assert_eq!(filled_rects(toggle_button("x", "HEAD only", false)), 0, "off: flat, like other tool buttons");
+        assert_eq!(filled_rects(tool_button("x", "Fetch")), 0);
+        // the history filters used this, which showed no difference between on and off
+        assert_eq!(filled_rects(tool_button("x", "HEAD only").selected(true)), 0);
+    }
 
     #[test]
     fn an_outlined_tool_button_is_as_tall_as_the_others() {
