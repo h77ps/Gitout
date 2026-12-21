@@ -296,7 +296,7 @@ impl Op {
             Fetch { remote: Some(r), .. } => format!("Fetch {r}"),
             Fetch { remote: None, .. } => "Fetch all".into(),
             Pull { rebase: true } => "Pull (rebase)".into(),
-            Pull { rebase: false } => "Pull".into(),
+            Pull { rebase: false } => "Pull (merge)".into(),
             Push { remote, branch, .. } => format!("Push {branch} to {remote}"),
             DeleteRemoteBranch { remote, branch } => format!("Delete {remote}/{branch}"),
             AddRemote { name, .. } => format!("Add remote {name}"),

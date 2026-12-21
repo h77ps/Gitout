@@ -826,8 +826,20 @@ impl GitoutApp {
                     "Sort changes into named groups (by hand or by path rules) and commit one group at a time",
                 );
                 ui.end_row();
-                ui.label("Pull uses rebase");
-                ui.checkbox(&mut self.settings.pull_rebase, "");
+                ui.label("Pull");
+                egui::ComboBox::from_id_salt("pull_mode")
+                    .selected_text(self.settings.pull_mode.label())
+                    .show_ui(ui, |ui| {
+                        for m in crate::settings::PullMode::ALL {
+                            ui.selectable_value(&mut self.settings.pull_mode, m, m.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "How the Pull button brings in new commits: Rebase replays your local commits on top \
+                         (git pull --rebase), Merge makes a merge commit when both sides have commits \
+                         (git pull --no-rebase). Right-click Pull for the other one.",
+                    );
                 ui.end_row();
                 ui.label("Prune on fetch");
                 ui.checkbox(&mut self.settings.fetch_prune, "");

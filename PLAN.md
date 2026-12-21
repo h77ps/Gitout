@@ -179,6 +179,9 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   either way (2026-12-21, 1 test).
 - [x] Toolbar: the current branch (with ahead ↑ / behind ↓) is at the far left, before the buttons, instead
   of the far right (2026-12-21; 1 test drawing the toolbar of a real tab).
+- [x] Settings: "Pull" is Rebase (default) or Merge (`Settings::pull_mode`, replacing the "Pull uses rebase"
+  checkbox, whose saved value is dropped, so everyone starts on Rebase). The Pull button's tooltip names the
+  mode; its right-click menu still offers both. A merge pull is labelled "Pull (merge)" (2026-12-21, 1 test).
 - [x] Settings: what double-clicking a file in Changes does (stage/unstage, open in the diff tool, nothing);
   UI scale is applied when the slider drag ends.
 - [x] History: the table fills the window and shrinks with it (description takes what is left, author/date

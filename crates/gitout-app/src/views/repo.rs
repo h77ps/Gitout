@@ -158,11 +158,12 @@ fn toolbar_buttons(
     {
         actions.push(Action::Run(Op::Fetch { remote: None, prune: settings.fetch_prune }));
     }
-    let pull = ui
-        .add_enabled(has_remote, tb(compact, icon::ARROW_LINE_DOWN, "Pull"))
-        .on_hover_text("Pull (right-click for options)");
+    let pull = ui.add_enabled(has_remote, tb(compact, icon::ARROW_LINE_DOWN, "Pull")).on_hover_text(format!(
+        "Pull with {} (change it in Settings; right-click for the other)",
+        settings.pull_mode.label().to_lowercase()
+    ));
     if pull.clicked() {
-        actions.push(Action::Run(Op::Pull { rebase: settings.pull_rebase }));
+        actions.push(Action::Run(Op::Pull { rebase: settings.pull_mode.rebase() }));
     }
     pull.context_menu(|ui| {
         if ui.button("Pull (merge)").clicked() {

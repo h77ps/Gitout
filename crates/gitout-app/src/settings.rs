@@ -26,7 +26,8 @@ pub struct Settings {
     pub log_limit: usize,
     pub highlight: bool,
     pub show_command_log: bool,
-    pub pull_rebase: bool,
+    /// How the Pull button brings in the upstream's commits.
+    pub pull_mode: PullMode,
     pub fetch_prune: bool,
     /// External diff tool name (as in `git difftool --tool`); empty uses git config.
     pub diff_tool: String,
@@ -82,6 +83,31 @@ impl FileDoubleClick {
     }
 }
 
+/// How Pull integrates the upstream branch's commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PullMode {
+    /// Replay local commits on top of the upstream's (`git pull --rebase`).
+    #[default]
+    Rebase,
+    /// Merge the upstream into the local branch (`git pull --no-rebase`).
+    Merge,
+}
+
+impl PullMode {
+    pub const ALL: [PullMode; 2] = [PullMode::Rebase, PullMode::Merge];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PullMode::Rebase => "Rebase",
+            PullMode::Merge => "Merge",
+        }
+    }
+
+    pub fn rebase(self) -> bool {
+        self == PullMode::Rebase
+    }
+}
+
 /// A tool setting as an override: `None` when empty, so git config decides.
 pub fn tool(name: &str) -> Option<String> {
     Some(name.trim().to_string()).filter(|t| !t.is_empty())
@@ -101,7 +127,7 @@ impl Default for Settings {
             log_limit: 5000,
             highlight: true,
             show_command_log: false,
-            pull_rebase: false,
+            pull_mode: PullMode::default(),
             fetch_prune: true,
             diff_tool: String::new(),
             merge_tool: String::new(),
@@ -241,11 +267,25 @@ mod tests {
     }
 
     #[test]
+    fn pull_mode_round_trips_and_replaces_the_old_checkbox() {
+        for mode in PullMode::ALL {
+            let s = Settings { pull_mode: mode, ..Settings::default() };
+            let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+            assert_eq!(back.pull_mode, mode);
+        }
+        // settings saved before the choice existed had a checkbox, off unless changed: they get the default
+        let old: Settings = serde_json::from_str(r#"{"pull_rebase": false}"#).unwrap();
+        assert_eq!(old.pull_mode, PullMode::Rebase);
+        assert!(PullMode::Rebase.rebase() && !PullMode::Merge.rebase());
+    }
+
+    #[test]
     fn deserializes_missing_fields_with_defaults() {
         let s: Settings = serde_json::from_str(r#"{"dark": false}"#).unwrap();
         assert!(!s.dark);
         assert_eq!(s.context_lines, 3);
         assert!(!s.change_groups, "change groups are off unless switched on");
         assert!(s.history_head_only, "history shows HEAD's history unless switched");
+        assert_eq!(s.pull_mode, PullMode::Rebase, "pull rebases unless switched");
     }
 }
