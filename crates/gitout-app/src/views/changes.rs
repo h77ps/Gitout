@@ -1,7 +1,8 @@
 //! Working copy: conflicts, unstaged and staged files, commit box, diff. With change groups on,
-//! files are also sorted into named groups that are committed one at a time.
+//! a tab strip above the lists shows every change ("Changes") or one group per tab; the commit
+//! button commits what the tab shows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
@@ -25,34 +26,42 @@ const MENU_NAMES: usize = 10;
 
 pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut Vec<Action>) {
     let grouped = grouping(tab, settings);
+    // the group tab shown (none: "Changes"); a group that is gone falls back to "Changes"
+    let active = grouped.as_ref().and_then(|g| tab.group_tab.as_deref().and_then(|n| g.group(n))).cloned();
     if let Some(g) = &grouped {
-        tab.change_order = display_order(g);
+        tab.change_order = display_order(g, active.as_ref());
         tab.file_picks.picked.retain(|p| tab.change_order.contains(p));
     }
     let names = grouped.as_ref().map(|g| menu_names(g, &settings.group_names)).unwrap_or_default();
     egui::Panel::left("changes_list").resizable(true).default_size(340.0).min_size(220.0).show(ui, |ui| {
-        egui::Panel::bottom("commit_box")
-            .resizable(false)
-            .show(ui, |ui| commit_box(ui, tab, grouped.as_ref(), actions));
+        if let Some(g) = &grouped {
+            egui::Panel::top("group_tabs")
+                .resizable(false)
+                .show(ui, |ui| group_tabs(ui, tab, g, active.as_ref(), &names, actions));
+        }
+        egui::Panel::bottom("commit_box").resizable(false).show(ui, |ui| commit_box(ui, tab, active.as_ref(), actions));
         egui::CentralPanel::no_frame().show(ui, |ui| {
             ui.horizontal(|ui| {
                 layout_toggle(ui, &mut settings.changes_tree);
-                if grouped.is_some() {
+                if let Some(group) = &active
+                    && group.has_rules
+                {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        group_toolbar(ui, tab, &names, actions)
+                        rules_switch(ui, group, actions)
                     });
                 }
             });
             ui.add_space(2.0);
             let tree = settings.changes_tree;
             let double_click = settings.file_double_click;
-            let ctx = grouped.as_ref().map(|g| GroupCtx { grouped: g, picked: &tab.file_picks.picked, names: &names });
+            let ctx = grouped.as_ref().map(|g| GroupCtx::new(g, &tab.file_picks.picked, &names));
             if ctx.is_some() {
                 pick_keys(ui, tab, actions);
             }
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| file_lists(ui, tab, tree, double_click, ctx.as_ref(), actions));
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match (&ctx, &active) {
+                (Some(g), Some(group)) => group_lists(ui, tab, group, g, tree, double_click, actions),
+                _ => file_lists(ui, tab, tree, double_click, ctx.as_ref(), actions),
+            });
             drag_label(ui);
         });
     });
@@ -100,11 +109,30 @@ fn grouping(tab: &RepoTab, settings: &mut Settings) -> Option<Grouped> {
     Some(change_groups::group(status, &rules, settings.groups(&snap.workdir).unwrap_or(&empty)))
 }
 
-/// Every grouped and ungrouped file, each once, in the order shown (for Shift+click ranges).
-fn display_order(g: &Grouped) -> Vec<String> {
+/// The files of the tab shown (one group, or every change), each once, in the order shown: for
+/// Shift+click ranges and Ctrl+A.
+fn display_order(g: &Grouped, active: Option<&Group>) -> Vec<String> {
     let mut seen = BTreeSet::new();
-    let all = g.groups.iter().flat_map(|g| g.unstaged.iter().chain(&g.staged)).chain(&g.unstaged).chain(&g.staged);
-    all.filter(|e| seen.insert(e.path.as_str())).map(|e| e.path.clone()).collect()
+    let files: Vec<&StatusEntry> = match active {
+        Some(group) => group.unstaged.iter().chain(&group.staged).collect(),
+        None => {
+            // "Changes" lists every file: unstaged first, then staged
+            let all = |staged: bool| {
+                g.groups.iter().flat_map(move |grp| if staged { &grp.staged } else { &grp.unstaged }).chain(if staged {
+                    &g.staged
+                } else {
+                    &g.unstaged
+                })
+            };
+            let mut v: Vec<&StatusEntry> = all(false).collect();
+            v.sort_by(|a, b| a.path.cmp(&b.path));
+            let mut st: Vec<&StatusEntry> = all(true).collect();
+            st.sort_by(|a, b| a.path.cmp(&b.path));
+            v.extend(st);
+            v
+        }
+    };
+    files.into_iter().filter(|e| seen.insert(e.path.as_str())).map(|e| e.path.clone()).collect()
 }
 
 /// Names "Move to group" offers: this worktree's groups, then names used before.
@@ -126,17 +154,27 @@ fn picked_in_order(picked: &BTreeSet<String>, order: &[String]) -> Vec<String> {
 
 /// What the Changes list needs to show groups.
 struct GroupCtx<'a> {
-    grouped: &'a Grouped,
     picked: &'a BTreeSet<String>,
     /// Choices for "Move to group".
     names: &'a [String],
+    /// The group of each grouped file.
+    owner: BTreeMap<&'a str, &'a str>,
 }
 
-impl GroupCtx<'_> {
+impl<'a> GroupCtx<'a> {
+    fn new(grouped: &'a Grouped, picked: &'a BTreeSet<String>, names: &'a [String]) -> Self {
+        let mut owner = BTreeMap::new();
+        for g in &grouped.groups {
+            for e in g.unstaged.iter().chain(&g.staged) {
+                owner.insert(e.path.as_str(), g.name.as_str());
+            }
+        }
+        GroupCtx { picked, names, owner }
+    }
+
     /// The group `path` is in.
     fn group_of(&self, path: &str) -> Option<&str> {
-        let has = |es: &[StatusEntry]| es.iter().any(|e| e.path == path);
-        self.grouped.groups.iter().find(|g| has(&g.unstaged) || has(&g.staged)).map(|g| g.name.as_str())
+        self.owner.get(path).copied()
     }
 
     /// "Move to group ▸", "New group…" and "Remove from group" for `paths`.
@@ -182,43 +220,202 @@ fn rules_dialog(tab: &RepoTab) -> Action {
     Action::Dialog(Dialog::GroupRules { text })
 }
 
-/// The "Group" menu above the lists: acts on the picked files (or the selected one).
-fn group_toolbar(ui: &mut Ui, tab: &RepoTab, names: &[String], actions: &mut Vec<Action>) {
-    let mut paths = picked_in_order(&tab.file_picks.picked, &tab.change_order);
-    if paths.is_empty()
-        && let Some(sel) = &tab.selected_change
-        && tab.change_order.contains(&sel.path)
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// The tab strip: "Changes" (every file), a tab per group, and + for a new group. Like the repository
+/// tabs: drag a tab to move it, × deletes a group made here, right-click for more. Files dragged onto
+/// a tab go into that group ("Changes": into no group).
+fn group_tabs(
+    ui: &mut Ui,
+    tab: &RepoTab,
+    g: &Grouped,
+    active: Option<&Group>,
+    names: &[String],
+    actions: &mut Vec<Action>,
+) {
+    let total = tab.snapshot.as_ref().map_or(0, |s| {
+        let st = &s.status;
+        st.staged.iter().chain(&st.unstaged).map(|e| e.path.as_str()).collect::<BTreeSet<_>>().len()
+            + st.conflicted.len()
+    });
+    let mut rects = Vec::new();
+    let mut dragging = None;
+    let mut moved = None;
+    ui.add_space(4.0);
+    egui::ScrollArea::horizontal().id_salt("group_tab_strip").auto_shrink([false, true]).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            // "Changes": every file, like with groups off
+            let r = ui
+                .add(
+                    egui::Button::selectable(active.is_none(), format!("Changes  {total}"))
+                        .min_size(egui::vec2(0.0, 24.0)),
+                )
+                .on_hover_text(
+                    "Every change; commits the staged files. Drop files here to take them out of their group",
+                );
+            if r.clicked() {
+                actions.push(Action::ShowGroup(None));
+            }
+            file_drop_target(ui, &r, None, actions);
+            r.context_menu(|ui| {
+                if ui.button("New group…").clicked() {
+                    actions.push(new_group_dialog(Vec::new(), names));
+                    ui.close();
+                }
+                if ui.button(format!("Edit rules ({GROUP_RULES_FILE})…")).clicked() {
+                    actions.push(rules_dialog(tab));
+                    ui.close();
+                }
+            });
+            ui.add_space(6.0);
+            for (i, group) in g.groups.iter().enumerate() {
+                let selected = active.is_some_and(|a| a.name == group.name);
+                let mut label = egui::text::LayoutJob::default();
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+                if group.has_rules {
+                    let wand = if group.auto { icon::MAGIC_WAND } else { icon::HAND };
+                    label.append(&format!("{wand} "), 0.0, egui::TextFormat::simple(font.clone(), color));
+                }
+                label.append(&group.name, 0.0, egui::TextFormat::simple(font.clone(), color));
+                let weak = ui.visuals().weak_text_color();
+                label.append(&format!("  {}", group.len()), 0.0, egui::TextFormat::simple(font, weak));
+                let r = ui
+                    .add(
+                        egui::Button::selectable(selected, label)
+                            .min_size(egui::vec2(0.0, 24.0))
+                            .sense(egui::Sense::click_and_drag()),
+                    )
+                    .on_hover_text(group_hover(group));
+                if r.clicked() || r.drag_started() {
+                    actions.push(Action::ShowGroup(Some(group.name.clone())));
+                }
+                if r.middle_clicked() && !group.has_rules {
+                    delete_group(tab, group, actions);
+                }
+                if r.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    dragging = Some(i);
+                }
+                if r.drag_stopped()
+                    && let Some(x) = ui.ctx().pointer_latest_pos().map(|p| p.x)
+                {
+                    moved = Some((i, x));
+                }
+                file_drop_target(ui, &r, Some(&group.name), actions);
+                r.context_menu(|ui| {
+                    if ui.add_enabled(i > 0, egui::Button::new("Move left")).clicked() {
+                        moved = Some((i, f32::NEG_INFINITY));
+                        ui.close();
+                    }
+                    if ui.add_enabled(i + 1 < g.groups.len(), egui::Button::new("Move right")).clicked() {
+                        moved = Some((i, f32::INFINITY));
+                        ui.close();
+                    }
+                    ui.separator();
+                    group_menu(ui, tab, group, actions);
+                });
+                let mut tab_rect = r.rect;
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if !group.has_rules {
+                    let x = ui
+                        .add(theme::tool_button(icon::X, "").small())
+                        .on_hover_text("Delete group (its files stay, in no group)");
+                    if x.clicked() {
+                        delete_group(tab, group, actions);
+                    }
+                    tab_rect = tab_rect.union(x.rect);
+                }
+                rects.push(tab_rect);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add_space(6.0);
+            }
+            let picked = picked_in_order(&tab.file_picks.picked, &tab.change_order);
+            let hover = match picked.len() {
+                0 => "New group (Ctrl/Shift+click files first to put them in it)".to_string(),
+                n => format!("New group from the {n} chosen file{}", plural(n)),
+            };
+            if ui.add(theme::tool_button(icon::PLUS, "")).on_hover_text(hover).clicked() {
+                actions.push(new_group_dialog(picked, names));
+            }
+        });
+    });
+    ui.add_space(2.0);
+    // while dragging, a marker shows where the tab will go
+    let centres: Vec<f32> = rects.iter().map(|r| r.center().x).collect();
+    if let Some(from) = dragging
+        && let Some(x) = ui.ctx().pointer_latest_pos().map(|p| p.x)
     {
-        paths.push(sel.path.clone());
+        let to = crate::tab_order::drop_index(&centres, from, x);
+        let x = match to.cmp(&from) {
+            std::cmp::Ordering::Greater => rects[to].right() + 4.0,
+            _ => rects[to].left() - 4.0,
+        };
+        let y = rects[from].y_range();
+        ui.painter().vline(x, y, egui::Stroke::new(2.0, theme::palette(ui.visuals().dark_mode).accent));
     }
-    // whether a file is grouped is not known here; "Remove" on an ungrouped file changes nothing
-    let any_grouped = !paths.is_empty();
-    let r = ui.menu_button(format!("{}  Group", icon::STACK), |ui| {
-        if paths.is_empty() {
-            ui.weak("Click files to choose them (Ctrl/Shift+click for several)");
+    if let Some((from, x)) = moved {
+        let to = match x {
+            x if x == f32::NEG_INFINITY => from.saturating_sub(1),
+            x if x == f32::INFINITY => from + 1,
+            x => crate::tab_order::drop_index(&centres, from, x),
+        };
+        if to != from && to < g.groups.len() {
+            let mut order: Vec<String> = g.groups.iter().map(|g| g.name.clone()).collect();
+            let name = order.remove(from);
+            order.insert(to, name);
+            actions.push(Action::EditGroups(GroupEdit::Reorder(order)));
+        }
+    }
+}
+
+fn group_hover(group: &Group) -> String {
+    let n = group.len();
+    let mut s = format!("{}: {n} file{}", group.name, plural(n));
+    if group.has_rules {
+        s.push_str(if group.auto {
+            "\nFiles are added by its rules in .gitout-groups"
         } else {
-            group_menu_items(ui, &paths, names, any_grouped, actions);
-        }
-        ui.separator();
-        if ui.button("New empty group…").clicked() {
-            actions.push(new_group_dialog(Vec::new(), names));
-            ui.close();
-        }
-        if ui.button(format!("Edit rules ({GROUP_RULES_FILE})…")).clicked() {
-            actions.push(rules_dialog(tab));
-            ui.close();
-        }
-        if !tab.file_picks.picked.is_empty() && ui.button("Clear selection").clicked() {
-            actions.push(Action::SetFilePicks(Vec::new()));
-            ui.close();
-        }
-    });
-    let n = tab.file_picks.picked.len();
-    r.response.on_hover_text(if n > 1 {
-        format!("Group the {n} chosen files (or drag them onto a group)")
+            "\nIts rules in .gitout-groups are off: only files added by hand"
+        });
+    }
+    s.push_str("\nDrop files here to put them in this group");
+    s
+}
+
+/// Deletes a group (its files stay, in no group); its tab, when shown, gives way to "Changes".
+fn delete_group(tab: &RepoTab, group: &Group, actions: &mut Vec<Action>) {
+    actions.push(Action::EditGroups(GroupEdit::Delete(group.name.clone())));
+    if tab.group_tab.as_deref() == Some(group.name.as_str()) {
+        actions.push(Action::ShowGroup(None));
+    }
+}
+
+/// Dropping files on `r` puts them in `group` (or in no group); it lights up while they are over it.
+fn file_drop_target(ui: &Ui, r: &egui::Response, group: Option<&str>, actions: &mut Vec<Action>) {
+    if r.dnd_hover_payload::<DraggedFiles>().is_some() {
+        let color = ui.visuals().selection.stroke.color;
+        ui.painter().rect_stroke(r.rect.expand(1.0), 4.0, egui::Stroke::new(2.0, color), egui::StrokeKind::Outside);
+    }
+    if let Some(files) = r.dnd_release_payload::<DraggedFiles>() {
+        actions.push(Action::EditGroups(GroupEdit::Assign { paths: files.0.clone(), group: group.map(Into::into) }));
+        actions.push(Action::SetFilePicks(Vec::new()));
+    }
+}
+
+/// The wand: whether the group's rules add files to it.
+fn rules_switch(ui: &mut Ui, group: &Group, actions: &mut Vec<Action>) {
+    let mut on = group.auto;
+    let r = ui.toggle_value(&mut on, format!("{}  By rules", icon::MAGIC_WAND)).on_hover_text(if group.auto {
+        format!("Files matching this group's rules in {GROUP_RULES_FILE} come here. Click to stop that.")
     } else {
-        "Group files: Ctrl/Shift+click to choose several, then drag them onto a group or use this menu".into()
+        format!("This group's rules in {GROUP_RULES_FILE} are off: only files added by hand. Click to turn them on.")
     });
+    if r.clicked() {
+        actions.push(Action::EditGroups(GroupEdit::SetAuto { group: group.name.clone(), on }));
+    }
 }
 
 /// Ctrl+A picks every file, Escape picks none (while no text field has focus).
@@ -251,31 +448,14 @@ fn drag_label(ui: &Ui) {
     painter.galley(rect.min + egui::vec2(5.0, 5.0), galley, egui::Color32::PLACEHOLDER);
 }
 
-/// Makes `rect` a place to drop dragged files: they go into `group` (or into no group).
-fn drop_zone(ui: &mut Ui, rect: egui::Rect, id: egui::Id, group: Option<&str>, actions: &mut Vec<Action>) {
-    if !egui::DragAndDrop::has_payload_of_type::<DraggedFiles>(ui.ctx()) {
-        return;
-    }
-    let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
-    let r = ui.interact(rect, id, egui::Sense::hover());
-    if r.dnd_hover_payload::<DraggedFiles>().is_some() {
-        let color = ui.visuals().selection.stroke.color;
-        ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(1.5, color), egui::StrokeKind::Inside);
-    }
-    if let Some(files) = r.dnd_release_payload::<DraggedFiles>() {
-        actions.push(Action::EditGroups(GroupEdit::Assign { paths: files.0.clone(), group: group.map(Into::into) }));
-        actions.push(Action::SetFilePicks(Vec::new()));
-    }
-}
-
-/// One file row. With `draggable`, it can be dragged onto a group; `tag` marks it staged.
+/// One file row. With `draggable`, it can be dragged onto a group; `tag` names its group.
 fn entry_row(
     ui: &mut Ui,
     e: &StatusEntry,
     selected: bool,
     show_dir: bool,
     draggable: bool,
-    tag: bool,
+    tag: Option<&str>,
 ) -> egui::Response {
     let (dir, file) = split_path(&e.path);
     ui.horizontal(|ui| {
@@ -292,10 +472,10 @@ fn entry_row(
         if let Some(old) = &e.old_path {
             job.append(&format!("  ← {old}"), 0.0, egui::TextFormat::simple(font.clone(), weak));
         }
-        if tag {
+        if let Some(tag) = tag {
             let mut f = egui::TextFormat::simple(egui::FontId::proportional(font.size * 0.85), weak);
             f.italics = true;
-            job.append("  staged", 0.0, f);
+            job.append(&format!("  {tag}"), 0.0, f);
         }
         let mut b = egui::Button::selectable(selected, job).truncate();
         if draggable {
@@ -345,8 +525,8 @@ struct EntryList<'a> {
     groups: Option<&'a GroupCtx<'a>>,
     /// The order files are shown in (for the picked files' order).
     order: &'a [String],
-    /// Mark staged rows (in a group, where staged and unstaged files share one list).
-    tag_staged: bool,
+    /// Name each file's group after it (on the "Changes" tab, which lists every file).
+    show_group: bool,
     /// Tells the folder ids of this list apart from other lists with the same `staged`.
     salt: &'a str,
 }
@@ -429,7 +609,8 @@ impl EntryList<'_> {
         let staged = self.staged;
         let picked = self.groups.is_some_and(|g| g.picked.contains(&e.path));
         let selected = self.selected == Some((e.path.as_str(), staged)) || picked;
-        let r = entry_row(ui, e, selected, show_dir, self.groups.is_some(), self.tag_staged && staged);
+        let tag = self.groups.filter(|_| self.show_group).and_then(|g| g.group_of(&e.path));
+        let r = entry_row(ui, e, selected, show_dir, self.groups.is_some(), tag);
         let paths = op_paths([e], staged);
         if r.clicked() {
             if self.groups.is_some() {
@@ -517,7 +698,6 @@ fn file_lists(
     let status = &snap.status;
     let sel = tab.selected_change.as_ref().map(|s| (s.path.as_str(), s.staged));
     let order = tab.change_order.as_slice();
-    let merging = snap.state == RepoState::Merging;
 
     if !status.conflicted.is_empty() {
         section_header(ui, "Conflicts", status.conflicted.len(), |_| {});
@@ -580,21 +760,6 @@ fn file_lists(
         ui.separator();
     }
 
-    if let Some(g) = groups {
-        for group in &g.grouped.groups {
-            group_section(ui, tab, group, g, tree, double_click, merging, actions);
-        }
-        if !g.grouped.groups.is_empty() {
-            ui.separator();
-        }
-        ungrouped_lists(ui, g, sel, tree, double_click, order, actions);
-        if status.is_clean() {
-            ui.add_space(20.0);
-            ui.vertical_centered(|ui| ui.weak("Working tree clean"));
-        }
-        return;
-    }
-
     section_header(ui, "Unstaged", status.unstaged.len(), |ui| {
         if !status.unstaged.is_empty() {
             if ui.small_button("Stage all").clicked() {
@@ -612,9 +777,9 @@ fn file_lists(
         staged,
         selected: sel,
         double_click,
-        groups: None,
+        groups,
         order,
-        tag_staged: false,
+        show_group: true,
         salt: "",
     };
     list(&status.unstaged, false).show(ui, tree, actions);
@@ -632,141 +797,65 @@ fn file_lists(
     }
 }
 
-/// The files in no group, as Unstaged and Staged lists; dropping files here takes them out of
-/// their group.
-fn ungrouped_lists(
-    ui: &mut Ui,
-    g: &GroupCtx,
-    sel: Option<(&str, bool)>,
-    tree: bool,
-    double_click: FileDoubleClick,
-    order: &[String],
-    actions: &mut Vec<Action>,
-) {
-    let (unstaged, staged) = (&g.grouped.unstaged, &g.grouped.staged);
-    let titled = !g.grouped.groups.is_empty();
-    let list = |entries, staged| EntryList {
-        entries,
-        staged,
-        selected: sel,
-        double_click,
-        groups: Some(g),
-        order,
-        tag_staged: false,
-        salt: "ungrouped",
-    };
-    let r = ui.scope(|ui| {
-        let title = if titled { "Unstaged, no group" } else { "Unstaged" };
-        section_header(ui, title, unstaged.len(), |ui| {
-            if !unstaged.is_empty() {
-                if ui.small_button("Stage all").on_hover_text("Stage the files listed here").clicked() {
-                    actions.push(Action::Run(Op::Stage { paths: op_paths(unstaged, false) }));
-                }
-                if ui.small_button("Discard all").clicked() {
-                    let paths = op_paths(unstaged, false);
-                    let what = format!("Discard all unstaged changes in {} file(s)", paths.len());
-                    actions.push(discard_dialog("Discard all changes", &what, paths));
-                }
-            }
-        });
-        list(unstaged, false).show(ui, tree, actions);
-    });
-    drop_zone(ui, r.response.rect, ui.make_persistent_id("drop_ungrouped_unstaged"), None, actions);
-    ui.separator();
-    let r = ui.scope(|ui| {
-        let title = if titled { "Staged, no group" } else { "Staged" };
-        section_header(ui, title, staged.len(), |ui| {
-            if !staged.is_empty()
-                && ui.small_button("Unstage all").on_hover_text("Unstage the files listed here").clicked()
-            {
-                actions.push(Action::Run(Op::Unstage { paths: op_paths(staged, true) }));
-            }
-        });
-        list(staged, true).show(ui, tree, actions);
-    });
-    drop_zone(ui, r.response.rect, ui.make_persistent_id("drop_ungrouped_staged"), None, actions);
-}
-
-/// A change group: a collapsible header with its commands, and its files (unstaged, then staged).
-#[allow(clippy::too_many_arguments)]
-fn group_section(
+/// A group's tab: its unstaged and staged files.
+fn group_lists(
     ui: &mut Ui,
     tab: &RepoTab,
     group: &Group,
     g: &GroupCtx,
     tree: bool,
     double_click: FileDoubleClick,
-    merging: bool,
     actions: &mut Vec<Action>,
 ) {
-    let id = ui.make_persistent_id(("change_group", group.name.as_str()));
-    let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, !group.is_empty());
-    let sel = tab.selected_change.as_ref().map(|s| (s.path.as_str(), s.staged));
-    let order = tab.change_order.as_slice();
-    let targeted = tab.commit_group.as_deref() == Some(group.name.as_str());
-    let (_, header, body) = state
-        .show_header(ui, |ui| {
-            let mut title = theme::section_title(format!("{}  {}", group.name, group.len()));
-            if targeted {
-                title = title.color(ui.visuals().selection.stroke.color);
+    if group.is_empty() {
+        ui.add_space(20.0);
+        ui.vertical_centered(|ui| {
+            ui.weak(format!("No changes in {}", group.name));
+            ui.add_space(4.0);
+            ui.weak("Drag files onto this tab, or right-click files > Move to group.");
+            if group.has_rules && !group.auto {
+                ui.weak("Its rules are off (By rules, above).");
             }
-            let r = ui.add(egui::Label::new(title).sense(egui::Sense::click()));
-            r.context_menu(|ui| group_menu(ui, tab, group, merging, actions));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !group.is_empty() {
-                    let b = ui.add_enabled(!merging, egui::Button::new("Commit…").small().selected(targeted));
-                    let b = b
-                        .on_hover_text("Commit this group: the commit box below commits all changes in its files")
-                        .on_disabled_hover_text("Git cannot commit only some files during a merge");
-                    if b.clicked() {
-                        actions.push(Action::CommitTarget(Some(group.name.clone())));
-                    }
-                }
-                if group.has_rules {
-                    let on = group.auto;
-                    let b = ui.add(egui::Button::new(RichText::new(icon::MAGIC_WAND).small()).small().selected(on));
-                    let b = b.on_hover_text(if on {
-                        format!("Files are added by the rules in {GROUP_RULES_FILE}. Click to stop that.")
-                    } else {
-                        format!("The rules in {GROUP_RULES_FILE} are off for this group. Click to turn them on.")
-                    });
-                    if b.clicked() {
-                        actions.push(Action::EditGroups(GroupEdit::SetAuto { group: group.name.clone(), on: !on }));
-                    }
-                }
-            });
-        })
-        .body(|ui| {
-            if group.is_empty() {
-                ui.weak("Drag files here, or use Move to group in their menu");
-                return;
-            }
-            let list = |entries, staged| EntryList {
-                entries,
-                staged,
-                selected: sel,
-                double_click,
-                groups: Some(g),
-                order,
-                tag_staged: true,
-                salt: &group.name,
-            };
-            list(&group.unstaged, false).show(ui, tree, actions);
-            list(&group.staged, true).show(ui, tree, actions);
         });
-    let mut rect = header.response.rect;
-    if let Some(b) = body {
-        rect = rect.union(b.response.rect);
+        return;
     }
-    drop_zone(ui, rect, id.with("drop"), Some(&group.name), actions);
+    let sel = tab.selected_change.as_ref().map(|s| (s.path.as_str(), s.staged));
+    let list = |entries, staged| EntryList {
+        entries,
+        staged,
+        selected: sel,
+        double_click,
+        groups: Some(g),
+        order: &tab.change_order,
+        show_group: false,
+        salt: &group.name,
+    };
+    section_header(ui, "Unstaged", group.unstaged.len(), |ui| {
+        if !group.unstaged.is_empty() {
+            if ui.small_button("Stage all").on_hover_text("Stage this group's files").clicked() {
+                actions.push(Action::Run(Op::Stage { paths: op_paths(&group.unstaged, false) }));
+            }
+            if ui.small_button("Discard all").clicked() {
+                let paths = op_paths(&group.unstaged, false);
+                let what = format!("Discard the unstaged changes in {} file(s) of {}", paths.len(), group.name);
+                actions.push(discard_dialog("Discard group changes", &what, paths));
+            }
+        }
+    });
+    list(&group.unstaged, false).show(ui, tree, actions);
+    ui.separator();
+    section_header(ui, "Staged", group.staged.len(), |ui| {
+        if !group.staged.is_empty()
+            && ui.small_button("Unstage all").on_hover_text("Unstage this group's files").clicked()
+        {
+            actions.push(Action::Run(Op::Unstage { paths: op_paths(&group.staged, true) }));
+        }
+    });
+    list(&group.staged, true).show(ui, tree, actions);
 }
 
-/// The right-click menu of a group's header.
-fn group_menu(ui: &mut Ui, tab: &RepoTab, group: &Group, merging: bool, actions: &mut Vec<Action>) {
-    if ui.add_enabled(!merging && !group.is_empty(), egui::Button::new("Commit this group…")).clicked() {
-        actions.push(Action::CommitTarget(Some(group.name.clone())));
-        ui.close();
-    }
+/// The right-click menu of a group's tab.
+fn group_menu(ui: &mut Ui, tab: &RepoTab, group: &Group, actions: &mut Vec<Action>) {
     if !group.unstaged.is_empty() && ui.button("Stage all in group").clicked() {
         actions.push(Action::Run(Op::Stage { paths: op_paths(&group.unstaged, false) }));
         ui.close();
@@ -782,19 +871,16 @@ fn group_menu(ui: &mut Ui, tab: &RepoTab, group: &Group, merging: bool, actions:
         ui.close();
     }
     ui.separator();
-    let manual_only = format!("This group comes from {GROUP_RULES_FILE}: change it there");
-    let rename = ui.add_enabled(group.manual && !group.has_rules, egui::Button::new("Rename…"));
-    if rename.on_disabled_hover_text(&manual_only).clicked() {
+    let from_rules = format!("This group comes from {GROUP_RULES_FILE}: change it there");
+    let rename = ui.add_enabled(!group.has_rules, egui::Button::new("Rename…"));
+    if rename.on_disabled_hover_text(&from_rules).clicked() {
         actions.push(Action::Dialog(Dialog::RenameGroup { old: group.name.clone(), new: group.name.clone() }));
         ui.close();
     }
-    let delete = ui.add_enabled(group.manual, egui::Button::new("Delete group"));
-    let delete = delete.on_hover_text("The group goes; its files stay, in no group (or where the rules put them)");
-    if delete.on_disabled_hover_text(&manual_only).clicked() {
-        actions.push(Action::EditGroups(GroupEdit::Delete(group.name.clone())));
-        if tab.commit_group.as_deref() == Some(group.name.as_str()) {
-            actions.push(Action::CommitTarget(None));
-        }
+    let delete = ui.add_enabled(!group.has_rules, egui::Button::new("Delete group"));
+    let delete = delete.on_hover_text("The group goes; its files stay, in no group");
+    if delete.on_disabled_hover_text(&from_rules).clicked() {
+        delete_group(tab, group, actions);
         ui.close();
     }
     if group.has_rules {
@@ -807,46 +893,6 @@ fn group_menu(ui: &mut Ui, tab: &RepoTab, group: &Group, merging: bool, actions:
         actions.push(rules_dialog(tab));
         ui.close();
     }
-}
-
-/// What the commit button commits, with change groups on: one group, or the staged files.
-fn commit_target_picker<'a>(
-    ui: &mut Ui,
-    tab: &RepoTab,
-    grouped: &'a Grouped,
-    merging: bool,
-    actions: &mut Vec<Action>,
-) -> Option<&'a Group> {
-    let target = if merging { None } else { tab.commit_group.as_deref().and_then(|n| grouped.group(n)) };
-    let choices: Vec<&Group> = grouped.groups.iter().filter(|g| !g.is_empty()).collect();
-    if choices.is_empty() && target.is_none() {
-        return None;
-    }
-    ui.horizontal(|ui| {
-        ui.label("Commit");
-        let text = target.map(|g| g.name.clone()).unwrap_or_else(|| "Staged files".into());
-        ui.add_enabled_ui(!merging, |ui| {
-            egui::ComboBox::from_id_salt("commit_target")
-                .selected_text(text)
-                .width(ui.available_width() - 8.0)
-                .show_ui(ui, |ui| {
-                    if ui.selectable_label(target.is_none(), "Staged files").clicked() {
-                        actions.push(Action::CommitTarget(None));
-                    }
-                    for g in &choices {
-                        let label = format!("{}  ({} file{})", g.name, g.len(), if g.len() == 1 { "" } else { "s" });
-                        if ui.selectable_label(target.is_some_and(|t| t.name == g.name), label).clicked() {
-                            actions.push(Action::CommitTarget(Some(g.name.clone())));
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Commit the staged files, or all changes (staged or not) in one group's files");
-        })
-        .response
-        .on_disabled_hover_text("Git cannot commit only some files during a merge");
-    });
-    target
 }
 
 /// What the commit button does: continue a merge (with no message), or commit the staged files or
@@ -864,14 +910,16 @@ fn commit_action(message: &str, amend: bool, signoff: bool, merging: bool, targe
     })
 }
 
-fn commit_box(ui: &mut Ui, tab: &mut RepoTab, grouped: Option<&Grouped>, actions: &mut Vec<Action>) {
+/// The commit box: commits the staged files, or with a group's tab shown, that group.
+fn commit_box(ui: &mut Ui, tab: &mut RepoTab, active: Option<&Group>, actions: &mut Vec<Action>) {
     let Some(snap) = &tab.snapshot else { return };
     let merging = snap.state == RepoState::Merging;
     let has_conflicts = !snap.status.conflicted.is_empty();
     let staged = !snap.status.staged.is_empty();
     let unborn = snap.head.unborn;
     ui.add_space(4.0);
-    let target = grouped.and_then(|g| commit_target_picker(ui, tab, g, merging, actions));
+    // git refuses to commit only some files during a merge
+    let target = active.filter(|_| !merging);
     let hint = if merging { "Merge commit message (leave empty for default)" } else { "Commit message" };
     let edit = ui.add(
         egui::TextEdit::multiline(&mut tab.commit_msg)
@@ -994,7 +1042,7 @@ mod tests {
                         double_click: FileDoubleClick::default(),
                         groups: None,
                         order: &[],
-                        tag_staged: false,
+                        show_group: false,
                         salt: "",
                     }
                     .show(ui, tree, &mut actions);
@@ -1019,40 +1067,57 @@ mod tests {
     }
 
     #[test]
-    fn group_lists_render_without_actions() {
+    fn tab_order_lists_the_tab_shown() {
         let g = grouped();
-        let order = display_order(&g);
-        assert_eq!(order, ["db/schema.sql", "web/a.ts", "web/new.ts", "README.md", "x.rs"]);
+        assert_eq!(g.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["DB", "Empty", "Web"]);
+        assert_eq!(
+            display_order(&g, None),
+            ["README.md", "db/schema.sql", "web/a.ts", "web/new.ts", "x.rs"],
+            "Changes: every file once, unstaged then staged"
+        );
+        assert_eq!(display_order(&g, g.group("Web")), ["web/a.ts", "web/new.ts"]);
+        assert!(display_order(&g, g.group("Empty")).is_empty());
+    }
+
+    #[test]
+    fn lists_render_without_actions_with_groups_on() {
+        let g = grouped();
         let picked: BTreeSet<String> = ["web/a.ts".to_string(), "README.md".to_string()].into();
         let names = menu_names(&g, &["Docs".into(), "DB".into()]);
         assert_eq!(names, ["DB", "Empty", "Web", "Docs"]);
-        let gc = GroupCtx { grouped: &g, picked: &picked, names: &names };
+        let gc = GroupCtx::new(&g, &picked, &names);
+        assert_eq!(gc.group_of("web/new.ts"), Some("Web"));
+        assert_eq!(gc.group_of("README.md"), None);
+        let all: Vec<StatusEntry> =
+            g.groups.iter().flat_map(|g| g.unstaged.clone()).chain(g.unstaged.clone()).collect();
+        let order = display_order(&g, None);
         let ctx = egui::Context::default();
         for tree in [false, true] {
             let mut actions = Vec::new();
             let mut out = ctx.run_ui(Default::default(), |ui| {
+                // "Changes" (every file, tagged with its group), then each group's tab
+                let mut lists = vec![(&all[..], false, true, "")];
                 for group in &g.groups {
-                    for (entries, staged) in [(&group.unstaged, false), (&group.staged, true)] {
-                        EntryList {
-                            entries,
-                            staged,
-                            selected: None,
-                            double_click: FileDoubleClick::default(),
-                            groups: Some(&gc),
-                            order: &order,
-                            tag_staged: true,
-                            salt: &group.name,
-                        }
-                        .show(ui, tree, &mut actions);
-                    }
+                    lists.push((&group.unstaged[..], false, false, group.name.as_str()));
+                    lists.push((&group.staged[..], true, false, group.name.as_str()));
                 }
-                ungrouped_lists(ui, &gc, None, tree, FileDoubleClick::default(), &order, &mut actions);
+                for (entries, staged, show_group, salt) in lists {
+                    EntryList {
+                        entries,
+                        staged,
+                        selected: None,
+                        double_click: FileDoubleClick::default(),
+                        groups: Some(&gc),
+                        order: &order,
+                        show_group,
+                        salt,
+                    }
+                    .show(ui, tree, &mut actions);
+                }
             });
             out.textures_delta.clear();
             assert!(actions.is_empty(), "{actions:?}");
         }
-        assert_eq!(gc.group_of("web/new.ts"), Some("Web"));
-        assert_eq!(gc.group_of("README.md"), None);
     }
 
     #[test]

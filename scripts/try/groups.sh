@@ -42,18 +42,18 @@ README and notes.txt. The repository has a .gitout-groups file with rules for th
 First: View > Settings > "Change groups" on. (Off, the Changes view is exactly as before.)
 
 Try:
-  - The files sort themselves into Front end, Back end and DB by the rules; README.md and notes.txt
-    stay in "Unstaged, no group".
-  - Ctrl+click README.md and notes.txt (or Shift+click for a range, Ctrl+A for all), then drag them
-    onto a group's header, or use Group (top right) > New group from selection… and name it "Docs".
-    The names you give are offered again later, in any repository.
+  - Tabs above the lists: "Changes" (everything, as before, each file tagged with its group), then
+    Front end, Back end and DB, filled by the rules, and + for a new group.
+  - On Changes, Ctrl+click README.md and notes.txt (Shift+click for a range, Ctrl+A for all), then
+    click + and name the group "Docs": its tab opens with them. The names you give are offered again
+    later, in any repository. Or drag picked files onto a tab; dropping on Changes takes them out.
   - Right-click a file > Move to group / Remove from group. Removing a rule-matched file keeps it out.
-  - The wand button on a group with rules switches its rules off: only files added by hand stay. Add
-    notes.txt to Front end by hand, then switch the wand off.
-  - Click "Commit…" on a group (or pick it in the "Commit" box below), write a message, Commit:
-    only that group's files go in, with their unstaged changes too. Check History, and that the rest
-    is still as it was. Ctrl+Z undoes the commit and puts everything back.
-  - Group > Edit rules… changes .gitout-groups; editing it in a terminal updates the view too.
-  - A group made in the app stays when it is empty, until you delete it (right-click its header).
+  - "By rules" (top right on a rules group's tab) switches its rules off: only files added by hand
+    stay. Add notes.txt to Front end by hand, then switch it off.
+  - On a group's tab, write a message and Commit: only that group's files go in, with their unstaged
+    changes too. Check History, and that the rest is still as it was. Ctrl+Z undoes the commit.
+  - Tabs move by dragging (or right-click > Move left/right); × deletes a group made here (its files
+    stay, in no group). Groups from the rules file have no ×: change them in the file.
+  - Right-click Changes > Edit rules… changes .gitout-groups; editing it in a terminal updates too.
 EOF2
 launch shop

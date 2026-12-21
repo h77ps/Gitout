@@ -33,6 +33,8 @@ pub enum GroupEdit {
         group: String,
         on: bool,
     },
+    /// Put the groups (tabs) in this order.
+    Reorder(Vec<String>),
 }
 
 /// Applies the `Action::EditGroups` in `actions` to the groups of the worktree at `workdir`, and
@@ -65,6 +67,10 @@ pub fn apply_edits(actions: &mut Vec<Action>, settings: &mut Settings, workdir: 
             }
             GroupEdit::SetAuto { group, on } => {
                 wt.set_auto(&group, on);
+                true
+            }
+            GroupEdit::Reorder(order) => {
+                wt.groups = order;
                 true
             }
         });
@@ -296,8 +302,8 @@ impl Grouped {
 }
 
 /// Sorts the staged and unstaged files into groups. Conflicted files are never grouped (they are
-/// shown on their own). Groups made in the app come first, in their order, then groups from the rules
-/// file that have files or whose rules are switched off (so they can be switched back on).
+/// shown on their own). Groups in settings come first, in their order (the tab order), then the other
+/// groups of the rules file, in its order: every group is shown, with files or not.
 pub fn group(status: &WorkingStatus, rules: &[RuleGroup], wt: &WorktreeGroups) -> Grouped {
     let mut groups: Vec<Group> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
@@ -331,7 +337,7 @@ pub fn group(status: &WorkingStatus, rules: &[RuleGroup], wt: &WorktreeGroups) -
         }
     }
     for r in rules {
-        if wt.auto_off.contains(&r.name) && !r.patterns.is_empty() {
+        if !r.patterns.is_empty() {
             ensure(&mut groups, &r.name);
         }
     }
@@ -451,8 +457,12 @@ assets/
         assert_eq!(names(&docs.unstaged), ["web/app.css", "README.md"], "added by hand though no rule matches");
         assert_eq!(names(&g.group("Front end").unwrap().unstaged), ["web/x.ts"]);
         assert_eq!(names(&g.unstaged), ["db/schema.sql"], "explicitly in no group");
-        assert!(g.group("DB").is_none(), "a rule group with no files is hidden");
-        assert_eq!(g.groups[0].name, "Docs", "the app's groups come first");
+        assert!(g.group("DB").unwrap().is_empty(), "a rule group is shown (as a tab) with no files too");
+        assert_eq!(
+            g.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            ["Docs", "Front end", "Back end", "DB"],
+            "the app's groups come first, then the rules file's"
+        );
     }
 
     #[test]
@@ -468,14 +478,22 @@ assets/
         assert_eq!(names(&fe.unstaged), ["notes.txt"]);
         assert_eq!(names(&g.unstaged), ["web/a.ts"], "its rule no longer applies");
         assert_eq!(names(&g.group("DB").unwrap().unstaged), ["x/schema/web/"], "falls through to the next rule");
+    }
 
-        // a rules-only group stays visible while switched off, even when empty
-        let mut wt = WorktreeGroups::default();
-        wt.set_auto("DB", false);
-        let g = group(&status(&[], &[]), &rules, &wt);
-        assert_eq!(g.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["DB"]);
-        wt.set_auto("DB", true);
-        assert!(group(&status(&[], &[]), &rules, &wt).groups.is_empty());
+    #[test]
+    fn reordered_tabs_keep_their_order_rule_groups_too() {
+        let rules = parse_rules(RULES);
+        let mut settings = Settings::default();
+        let wd = Path::new("/w");
+        let mut actions = vec![
+            Action::EditGroups(GroupEdit::Add("Docs".into())),
+            Action::EditGroups(GroupEdit::Reorder(strings(&["DB", "Docs", "Front end", "Back end"]))),
+        ];
+        apply_edits(&mut actions, &mut settings, wd);
+        let g = group(&status(&[], &[]), &rules, settings.groups(wd).unwrap());
+        let order: Vec<&str> = g.groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(order, ["DB", "Docs", "Front end", "Back end"]);
+        assert!(g.group("DB").unwrap().has_rules, "a moved rule group still comes from the rules");
     }
 
     #[test]

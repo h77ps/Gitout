@@ -289,15 +289,19 @@ impl Dialog {
             Dialog::NewGroup { paths, name, .. } => {
                 let name = crate::change_groups::valid_name(name)?;
                 let edit = if paths.is_empty() {
-                    GroupEdit::Add(name)
+                    GroupEdit::Add(name.clone())
                 } else {
-                    GroupEdit::Assign { paths: paths.clone(), group: Some(name) }
+                    GroupEdit::Assign { paths: paths.clone(), group: Some(name.clone()) }
                 };
-                Ok(vec![Action::EditGroups(edit), Action::SetFilePicks(Vec::new())])
+                // like a new repository tab, the new group's tab is shown
+                Ok(vec![Action::EditGroups(edit), Action::SetFilePicks(Vec::new()), Action::ShowGroup(Some(name))])
             }
             Dialog::RenameGroup { old, new } => {
                 let new = crate::change_groups::valid_name(new)?;
-                Ok(vec![Action::EditGroups(GroupEdit::Rename { old: old.clone(), new })])
+                Ok(vec![
+                    Action::EditGroups(GroupEdit::Rename { old: old.clone(), new: new.clone() }),
+                    Action::ShowGroup(Some(new)),
+                ])
             }
             Dialog::GroupRules { text } => Ok(vec![Action::SaveGroupRules(text.clone())]),
         }
@@ -734,6 +738,31 @@ fn short_target(t: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_group_shows_its_tab_like_a_new_repository_tab() {
+        let d = Dialog::NewGroup { paths: vec!["a.rs".into()], name: " Back end ".into(), suggestions: vec![] };
+        match d.submit().unwrap().as_slice() {
+            [
+                Action::EditGroups(GroupEdit::Assign { paths, group: Some(g) }),
+                Action::SetFilePicks(none),
+                Action::ShowGroup(Some(shown)),
+            ] => {
+                assert_eq!(
+                    (paths.as_slice(), g.as_str(), shown.as_str()),
+                    (&["a.rs".to_string()][..], "Back end", "Back end")
+                );
+                assert!(none.is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+        let empty = Dialog::NewGroup { paths: vec![], name: "DB".into(), suggestions: vec![] };
+        assert!(matches!(empty.submit().unwrap()[0], Action::EditGroups(GroupEdit::Add(_))));
+        let bad = Dialog::NewGroup { paths: vec![], name: "[x]".into(), suggestions: vec![] };
+        assert!(bad.submit().is_err());
+        let rename = Dialog::RenameGroup { old: "DB".into(), new: "Database".into() };
+        assert!(matches!(rename.submit().unwrap().as_slice(), [_, Action::ShowGroup(Some(n))] if n == "Database"));
+    }
 
     fn op(d: &Dialog) -> Op {
         match d.submit().unwrap().as_slice() {

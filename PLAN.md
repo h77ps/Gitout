@@ -24,7 +24,7 @@ warnings`). Before every commit, run the local gates:
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, branch order by recent use, sidebar Collapse all / Expand all, branch multi-select (Ctrl/Shift+click) and Delete N branches, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), HEAD history (View menu, its right-click menu, live update after terminal commands), change groups (`scripts/try/groups.sh`: turn them on in Settings, pick files with Ctrl/Shift+click, drag them onto a group, New group from selection, the wand switch, commit one group, undo it, edit the rules), Terminal mode (Ctrl+` there and back, scrolling in Claude Code, `less` and a plain shell, Shift+wheel, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, branch order by recent use, sidebar Collapse all / Expand all, branch multi-select (Ctrl/Shift+click) and Delete N branches, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), HEAD history (View menu, its right-click menu, live update after terminal commands), change groups (`scripts/try/groups.sh`: turn them on in Settings, the group tabs, pick files with Ctrl/Shift+click, drag them onto a tab, + with picked files, By rules, commit one group, undo it, edit the rules), Terminal mode (Ctrl+` there and back, scrolling in Claude Code, `less` and a plain shell, Shift+wheel, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
 3. **Undo (Phase 8):** all six steps done in code and tests; not yet clicked through (item 2).
 4. **Rename to Gitout (Phase 9):** 9.1 to 9.5 done. Left:
    9.6 (release), 9.7 (check an upgrade on each OS). The local folder is still `oxigit`.
@@ -478,14 +478,18 @@ switched off (the wand button). Group names are remembered for reuse in any repo
   `commit -- <paths>`. Undo uses `Mixed` mode, so the index comes back exactly. `tests/group_commit.rs`
   (5 tests, incl. refusal during a merge and undo).
 - [x] 10.4 `RepoSnapshot::group_rules`: the rules file is read with the snapshot; the watcher picks up edits.
-- [x] 10.5 Changes view: a section per group (header: count, wand, "Commit…", right-click menu: stage /
-  unstage / discard the group, rename, delete, rules), "Unstaged, no group" / "Staged, no group" lists;
-  Ctrl/Shift+click picks files, Ctrl+A all, Esc none; drag picked files onto a group (or onto the no-group
-  lists); "Move to group ▸" / "New group…" / "Remove from group" on files and folders; the "Group" menu above
-  the lists; a "Commit" target box over the commit message. Dialogs: new group (with used names), rename,
-  rules editor. 3 view tests.
+- [x] 10.5 Changes view (first done as sections, then on 2026-12-21 changed to tabs at Alex's request): a
+  tab strip like the repository tabs. "Changes" (fixed, first) lists every file as before, each tagged with
+  its group, and commits the staged files. A tab per group (count; wand/hand icon for rule groups) shows its
+  unstaged and staged files, and the commit button commits that group. Drag tabs to reorder
+  (`GroupEdit::Reorder`, rule groups too), right-click Move left/right, × or middle-click deletes a group made
+  here (rule groups have none), + makes a group (from the picked files, if any) and shows its tab. Files:
+  Ctrl/Shift+click picks, Ctrl+A all, Esc none; drag picked files onto a tab ("Changes": out of their group);
+  "Move to group ▸" / "New group…" / "Remove from group" on files and folders. Every rule group is a tab, files
+  or not. Dialogs: new group (with used names), rename, rules editor. 4 view tests, 1 dialog test.
 - [x] 10.6 `scripts/try/groups.sh`.
-- [ ] 10.7 Click through it (item 2 in Next up): dragging, the picks, the wand, committing a group and undo.
+- [ ] 10.7 Click through it (item 2 in Next up): the tabs (switch, drag, ×, +), dragging files onto tabs, the
+  picks, By rules, committing a group and undo.
 
 ## Verification
 - [x] **Core integration tests** (`crates/gitout-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs

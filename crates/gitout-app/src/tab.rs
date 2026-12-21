@@ -98,8 +98,8 @@ pub enum Action {
     },
     /// Pick exactly these files (empty: none).
     SetFilePicks(Vec<String>),
-    /// What the commit button commits: a group, or the staged files (`None`).
-    CommitTarget(Option<String>),
+    /// Show a change group's tab (the commit button then commits that group), or "Changes" (`None`).
+    ShowGroup(Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -367,8 +367,8 @@ pub struct RepoTab {
     pub file_picks: crate::views::sidebar::BranchPicks,
     /// The Changes files in the order shown, for Shift+click ranges.
     pub change_order: Vec<String>,
-    /// The group the commit button commits; `None` commits the staged files.
-    pub commit_group: Option<String>,
+    /// The change group whose tab is shown (the commit button commits it); `None`: "Changes".
+    pub group_tab: Option<String>,
     pub log_limit: usize,
     pub busy: Option<String>,
     pub progress: Option<String>,
@@ -430,7 +430,7 @@ impl RepoTab {
             branch_picks: Default::default(),
             file_picks: Default::default(),
             change_order: Vec::new(),
-            commit_group: None,
+            group_tab: None,
             log_limit: settings.log_limit,
             busy: None,
             progress: None,
@@ -583,7 +583,6 @@ impl RepoTab {
                             self.commit_msg.clear();
                             self.amend = false;
                             if !only.is_empty() {
-                                self.commit_group = None;
                                 self.file_picks.picked.clear();
                             }
                         }
@@ -804,7 +803,12 @@ impl RepoTab {
                     self.file_picks.anchor = paths.first().cloned();
                     self.file_picks.picked = paths.into_iter().collect();
                 }
-                Action::CommitTarget(group) => self.commit_group = group,
+                Action::ShowGroup(group) => {
+                    if group != self.group_tab {
+                        self.file_picks.picked.clear();
+                    }
+                    self.group_tab = group;
+                }
             }
         }
     }
