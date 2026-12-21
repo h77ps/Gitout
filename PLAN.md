@@ -171,6 +171,9 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   tried by hand.
 - [x] Submodules: update to the latest remote commits (`--remote`) from the toolbar button's right-click menu,
   the sidebar menu (one or all) and the Repository menu. The toolbar button is now "Update submodules".
+  Its warning outline (submodules needing an update) is painted inside the button (`theme::add_outlined`)
+  instead of set as its stroke, which made it 1 px taller and clipped at the bottom of the toolbar (2026-12-21,
+  1 test).
 - [x] Settings: what double-clicking a file in Changes does (stage/unstage, open in the diff tool, nothing);
   UI scale is applied when the slider drag ends.
 - [x] History: the table fills the window and shrinks with it (description takes what is left, author/date

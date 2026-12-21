@@ -221,11 +221,9 @@ fn toolbar_buttons(
         if attention > 0 {
             tip += &format!("\n\n{attention} of {} not at the recorded commit or not cloned", s.submodules.len());
         }
-        let mut button = tb(compact, icon::PACKAGE, "Update submodules");
-        if attention > 0 {
-            button = button.stroke((1.0, theme::WARNING));
-        }
-        let r = ui.add(button).on_hover_text(tip);
+        let button = tb(compact, icon::PACKAGE, "Update submodules");
+        let r = if attention > 0 { theme::add_outlined(ui, button, theme::WARNING) } else { ui.add(button) };
+        let r = r.on_hover_text(tip);
         if r.clicked() {
             actions.push(Action::Run(Op::UpdateSubmodules { paths: vec![], latest: false }));
         }

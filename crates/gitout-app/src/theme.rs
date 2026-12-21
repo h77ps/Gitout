@@ -300,6 +300,18 @@ pub fn tool_button<'a>(icon: &str, label: &str) -> egui::Button<'a> {
     egui::Button::new(text).frame_when_inactive(false)
 }
 
+/// Adds `button` with a `color` outline that calls attention to it. The outline is painted inside
+/// the button rather than set as its stroke, which would make it taller than its neighbours (and get
+/// clipped in the toolbar); hover effects stay as they are.
+pub fn add_outlined(ui: &mut egui::Ui, button: egui::Button<'_>, color: Color32) -> egui::Response {
+    let r = ui.add(button);
+    if ui.is_rect_visible(r.rect) {
+        let radius = ui.visuals().widgets.inactive.corner_radius;
+        ui.painter().rect_stroke(r.rect, radius, egui::Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    }
+    r
+}
+
 /// Frame for the toolbar and tab strip.
 pub fn toolbar_frame(ui: &egui::Ui) -> egui::Frame {
     let p = palette(ui.visuals().dark_mode);
@@ -322,6 +334,21 @@ pub fn kind_badge(ui: &mut egui::Ui, kind: gitout_core::model::ChangeKind) -> eg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_outlined_tool_button_is_as_tall_as_the_others() {
+        let ctx = egui::Context::default();
+        let mut heights = (0.0, 0.0);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            ui.horizontal(|ui| {
+                let plain = ui.add(tool_button("x", "Fetch"));
+                let outlined = add_outlined(ui, tool_button("x", "Update submodules"), WARNING);
+                heights = (plain.rect.height(), outlined.rect.height());
+            });
+        });
+        out.textures_delta.clear();
+        assert_eq!(heights.0, heights.1, "the outline must not change the layout (the toolbar clips it)");
+    }
 
     #[test]
     fn controls_stand_out_from_dialogs_and_panels_and_text_is_readable() {
