@@ -2,6 +2,7 @@
 
 mod app;
 mod askpass;
+mod change_groups;
 mod dialogs;
 mod editor;
 mod file_tree;

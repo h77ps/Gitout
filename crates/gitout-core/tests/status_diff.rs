@@ -179,13 +179,25 @@ fn commit_and_amend() {
     let t = TestRepo::new();
     t.write("a.txt", "a\n");
     t.run(Op::Stage { paths: vec![s("a.txt")] });
-    t.run(Op::Commit { message: s("add a\n\nbody"), amend: false, signoff: false, allow_empty: false });
+    t.run(Op::Commit {
+        message: s("add a\n\nbody"),
+        amend: false,
+        signoff: false,
+        allow_empty: false,
+        only: Vec::new(),
+    });
     assert_eq!(t.log_subjects(), vec!["add a", "initial"]);
     let info = t.repo.commit_info("HEAD").unwrap();
     assert_eq!(info.summary, "add a");
     assert!(info.message.contains("body"));
 
-    t.run(Op::Commit { message: s("add a (amended)"), amend: true, signoff: true, allow_empty: false });
+    t.run(Op::Commit {
+        message: s("add a (amended)"),
+        amend: true,
+        signoff: true,
+        allow_empty: false,
+        only: Vec::new(),
+    });
     assert_eq!(t.log_subjects(), vec!["add a (amended)", "initial"]);
     assert!(t.git(&["log", "-1", "--format=%B"]).contains("Signed-off-by: Test User"));
 }
@@ -193,7 +205,8 @@ fn commit_and_amend() {
 #[test]
 fn commit_with_nothing_staged_fails() {
     let t = TestRepo::new();
-    let err = t.run_err(Op::Commit { message: s("x"), amend: false, signoff: false, allow_empty: false });
+    let err =
+        t.run_err(Op::Commit { message: s("x"), amend: false, signoff: false, allow_empty: false, only: Vec::new() });
     assert!(!err.is_empty());
 }
 
@@ -203,7 +216,7 @@ fn first_commit_on_unborn() {
     assert!(t.repo.head().unwrap().unborn);
     t.write("a.txt", "a\n");
     t.run(Op::Stage { paths: vec![s("a.txt")] });
-    t.run(Op::Commit { message: s("first"), amend: false, signoff: false, allow_empty: false });
+    t.run(Op::Commit { message: s("first"), amend: false, signoff: false, allow_empty: false, only: Vec::new() });
     let h = t.repo.head().unwrap();
     assert!(!h.unborn);
     assert_eq!(h.branch.as_deref(), Some("main"));

@@ -821,6 +821,11 @@ impl GitoutApp {
                         }
                     });
                 ui.end_row();
+                ui.label("Change groups");
+                ui.checkbox(&mut self.settings.change_groups, "").on_hover_text(
+                    "Sort changes into named groups (by hand or by path rules) and commit one group at a time",
+                );
+                ui.end_row();
                 ui.label("Pull uses rebase");
                 ui.checkbox(&mut self.settings.pull_rebase, "");
                 ui.end_row();
@@ -1105,6 +1110,7 @@ impl eframe::App for GitoutApp {
             let tab = &mut self.tabs[self.active];
             let mut actions = views::repo::show(ui, tab, &mut settings);
             views::reflog::window(&ctx, tab, &mut actions);
+            crate::change_groups::apply_edits(&mut actions, &mut settings, &tab.workdir());
             let options_changed = settings.worker_options() != self.settings.worker_options();
             if settings != self.settings {
                 self.settings = settings.clone();
@@ -1124,8 +1130,9 @@ impl eframe::App for GitoutApp {
                 match dialogs::show(d, &ctx, tab.snapshot.as_ref()) {
                     DialogOutcome::Open => {}
                     DialogOutcome::Cancel => tab.dialog = None,
-                    DialogOutcome::Submit(a) => {
+                    DialogOutcome::Submit(mut a) => {
                         tab.dialog = None;
+                        crate::change_groups::apply_edits(&mut a, &mut self.settings, &tab.workdir());
                         tab.apply(a, &ctx, &settings);
                     }
                 }

@@ -6,6 +6,7 @@ use egui::{RichText, Ui};
 use gitout_core::Op;
 use gitout_core::model::{MergeMode, PushForce, RepoSnapshot, ResetMode, WorktreeKind};
 
+use crate::change_groups::GroupEdit;
 use crate::tab::Action;
 use crate::theme;
 
@@ -129,6 +130,20 @@ pub enum Dialog {
         summary: String,
         pushed_to: Vec<String>,
     },
+    /// Name a new change group and put `paths` (maybe none) in it; `suggestions` are names used before.
+    NewGroup {
+        paths: Vec<String>,
+        name: String,
+        suggestions: Vec<String>,
+    },
+    RenameGroup {
+        old: String,
+        new: String,
+    },
+    /// Edit the change-group rules file.
+    GroupRules {
+        text: String,
+    },
 }
 
 /// Where a submodule goes by default: the repository's name from its URL.
@@ -185,6 +200,10 @@ impl Dialog {
             Dialog::Squash { commits, .. } => format!("Squash {} commits", commits.len()),
             Dialog::Uncommit { .. } => "Uncommit last commit".into(),
             Dialog::Undo { entry, .. } => format!("{} {}", if entry.redo { "Redo" } else { "Undo" }, entry.label),
+            Dialog::NewGroup { paths, .. } if paths.is_empty() => "New change group".into(),
+            Dialog::NewGroup { paths, .. } => format!("New change group from {} file(s)", paths.len()),
+            Dialog::RenameGroup { old, .. } => format!("Rename group {old}"),
+            Dialog::GroupRules { .. } => "Change group rules".into(),
         }
     }
 
@@ -267,6 +286,20 @@ impl Dialog {
             }
             Dialog::Uncommit { commit, .. } => run(Op::Uncommit { commit: commit.clone() }),
             Dialog::Undo { entry, .. } => run(Op::Undo { entry: entry.clone() }),
+            Dialog::NewGroup { paths, name, .. } => {
+                let name = crate::change_groups::valid_name(name)?;
+                let edit = if paths.is_empty() {
+                    GroupEdit::Add(name)
+                } else {
+                    GroupEdit::Assign { paths: paths.clone(), group: Some(name) }
+                };
+                Ok(vec![Action::EditGroups(edit), Action::SetFilePicks(Vec::new())])
+            }
+            Dialog::RenameGroup { old, new } => {
+                let new = crate::change_groups::valid_name(new)?;
+                Ok(vec![Action::EditGroups(GroupEdit::Rename { old: old.clone(), new })])
+            }
+            Dialog::GroupRules { text } => Ok(vec![Action::SaveGroupRules(text.clone())]),
         }
     }
 
@@ -294,6 +327,9 @@ impl Dialog {
             Dialog::AddSubmodule { .. } => "Add submodule",
             Dialog::Squash { .. } => "Squash",
             Dialog::Uncommit { .. } => "Uncommit",
+            Dialog::NewGroup { .. } => "Create group",
+            Dialog::RenameGroup { .. } => "Rename",
+            Dialog::GroupRules { .. } => "Save",
             Dialog::Undo { entry, .. } => {
                 if entry.redo {
                     "Redo"
@@ -347,7 +383,10 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, snapshot: Option<&RepoSnap
                 egui::Button::new(label)
             };
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
-            if ui.add(btn).clicked() || (enter && !matches!(dialog, Dialog::CreateTag { .. } | Dialog::Squash { .. })) {
+            if ui.add(btn).clicked()
+                || (enter
+                    && !matches!(dialog, Dialog::CreateTag { .. } | Dialog::Squash { .. } | Dialog::GroupRules { .. }))
+            {
                 match dialog.submit() {
                     Ok(a) => outcome = DialogOutcome::Submit(a),
                     Err(e) => {
@@ -391,7 +430,50 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             focus(text_row(ui, "Branch name", name, "feature/my-change"));
             ui.checkbox(checkout, "Check out after creating");
         }
-        Dialog::RenameBranch { new, .. } => focus(text_row(ui, "New name", new, "")),
+        Dialog::RenameBranch { new, .. } | Dialog::RenameGroup { new, .. } => focus(text_row(ui, "New name", new, "")),
+        Dialog::NewGroup { name, suggestions, .. } => {
+            ui.label("Group name");
+            ui.horizontal(|ui| {
+                focus(ui.add(egui::TextEdit::singleline(name).desired_width(360.0).hint_text("Front end")));
+                ui.add_enabled_ui(!suggestions.is_empty(), |ui| {
+                    ui.menu_button(egui_phosphor::regular::CARET_DOWN, |ui| {
+                        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                            for n in suggestions.iter() {
+                                if ui.selectable_label(name == n, n).clicked() {
+                                    *name = n.clone();
+                                    ui.close();
+                                }
+                            }
+                        });
+                    })
+                    .response
+                    .on_hover_text("Names used before");
+                });
+            });
+        }
+        Dialog::GroupRules { text } => {
+            ui.label(format!(
+                "Saved as {} at the top of the worktree, so you can commit it and share it.",
+                gitout_core::model::GROUP_RULES_FILE
+            ));
+            ui.weak(
+                "[Name] starts a group; each line under it is a path pattern. Without * or ? a pattern matches \
+                 part of the path (web/ matches a folder). * and ? stay in one folder, ** spans folders, and a \
+                 pattern with no / matches the file name (*.css). The first group that matches wins.",
+            );
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                focus(
+                    ui.add(
+                        egui::TextEdit::multiline(text)
+                            .code_editor()
+                            .desired_rows(12)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("[Front end]\nweb/\n*.css\n\n[Back end]\nserver/**/*.rs"),
+                    ),
+                );
+            });
+        }
         Dialog::Merge { target, mode } => {
             let cur = snapshot.and_then(|s| s.head.branch.clone()).unwrap_or_else(|| "HEAD".into());
             ui.label(format!("Merge {target} into {cur}."));

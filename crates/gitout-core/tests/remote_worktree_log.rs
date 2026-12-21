@@ -73,7 +73,15 @@ fn pull_with_rebase_on_diverged() {
     t.run(Op::Push { remote: s("origin"), branch: s("main"), set_upstream: false, force: PushForce::No });
     std::fs::write(other.workdir().join("local.txt"), "l\n").unwrap();
     other.execute(&Op::StageAll).unwrap();
-    other.execute(&Op::Commit { message: s("local"), amend: false, signoff: false, allow_empty: false }).unwrap();
+    other
+        .execute(&Op::Commit {
+            message: s("local"),
+            amend: false,
+            signoff: false,
+            allow_empty: false,
+            only: Vec::new(),
+        })
+        .unwrap();
     other.execute(&Op::Pull { rebase: true }).unwrap();
     let log = other.log(100).unwrap();
     let subjects: Vec<_> = log.commits.iter().map(|c| c.summary.as_str()).collect();

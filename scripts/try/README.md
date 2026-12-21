@@ -11,6 +11,7 @@ Gitout on it. Rerun a script to start that scenario over.
 | `push.sh` | Pushes git rejects (rewritten history, unseen remote commits): the force push options |
 | `git-tools.sh` | Registering Gitout as git's difftool / mergetool and running `git mergetool` from a shell |
 | `branches.sh` | Branches, favorites, a remote-only branch for Add worktree, editor button, commands panel |
+| `groups.sh` | Front-end, back-end and database changes with a `.gitout-groups` file: change groups |
 | `clean.sh` | Deletes everything the scripts made |
 
 ```sh

@@ -86,6 +86,20 @@ pub enum Action {
     OpenRepo(PathBuf),
     /// Open the working folder in the configured editor.
     OpenInEditor,
+    /// Change the change groups (applied by the app, which owns the settings).
+    EditGroups(crate::change_groups::GroupEdit),
+    /// Write the change-group rules file and reload.
+    SaveGroupRules(String),
+    /// A click on a file in Changes with groups on: Ctrl toggles it, Shift picks a range.
+    PickFile {
+        path: String,
+        ctrl: bool,
+        shift: bool,
+    },
+    /// Pick exactly these files (empty: none).
+    SetFilePicks(Vec<String>),
+    /// What the commit button commits: a group, or the staged files (`None`).
+    CommitTarget(Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,6 +363,12 @@ pub struct RepoTab {
     pub sidebar_collapse_nested: bool,
     /// Branches picked in the sidebar with Ctrl/Shift+click.
     pub branch_picks: crate::views::sidebar::BranchPicks,
+    /// Files picked in Changes with Ctrl/Shift+click (with change groups on), to group together.
+    pub file_picks: crate::views::sidebar::BranchPicks,
+    /// The Changes files in the order shown, for Shift+click ranges.
+    pub change_order: Vec<String>,
+    /// The group the commit button commits; `None` commits the staged files.
+    pub commit_group: Option<String>,
     pub log_limit: usize,
     pub busy: Option<String>,
     pub progress: Option<String>,
@@ -408,6 +428,9 @@ impl RepoTab {
             sidebar_any_open: true,
             sidebar_collapse_nested: false,
             branch_picks: Default::default(),
+            file_picks: Default::default(),
+            change_order: Vec::new(),
+            commit_group: None,
             log_limit: settings.log_limit,
             busy: None,
             progress: None,
@@ -556,9 +579,13 @@ impl RepoTab {
                             self.picked.clear();
                             self.squash_check = None;
                         }
-                        if matches!(op, Op::Commit { .. }) {
+                        if let Op::Commit { only, .. } = &op {
                             self.commit_msg.clear();
                             self.amend = false;
+                            if !only.is_empty() {
+                                self.commit_group = None;
+                                self.file_picks.picked.clear();
+                            }
                         }
                         if let Op::Uncommit { commit } = &op {
                             let message = self.commit_message(commit);
@@ -758,7 +785,61 @@ impl RepoTab {
                 Action::ScrollToSelected => self.scroll_to_selected = true,
                 Action::OpenRepo(p) => self.open_requests.push(p),
                 Action::OpenInEditor => self.open_in_editor(&settings.editor),
+                // applied by the app before the tab sees the actions
+                Action::EditGroups(_) => {}
+                Action::SaveGroupRules(text) => self.save_group_rules(&text),
+                Action::PickFile { path, ctrl, shift } => {
+                    let picks = &mut self.file_picks;
+                    crate::views::sidebar::pick_click(
+                        &mut picks.picked,
+                        &mut picks.anchor,
+                        &self.change_order,
+                        "",
+                        &path,
+                        ctrl,
+                        shift,
+                    );
+                }
+                Action::SetFilePicks(paths) => {
+                    self.file_picks.anchor = paths.first().cloned();
+                    self.file_picks.picked = paths.into_iter().collect();
+                }
+                Action::CommitTarget(group) => self.commit_group = group,
             }
+        }
+    }
+
+    /// The worktree's folder.
+    pub fn workdir(&self) -> PathBuf {
+        self.snapshot.as_ref().map(|s| s.workdir.clone()).unwrap_or_else(|| self.path.clone())
+    }
+
+    /// Writes the change-group rules file at the worktree root (an empty text removes it).
+    fn save_group_rules(&mut self, text: &str) {
+        let file = self.workdir().join(gitout_core::model::GROUP_RULES_FILE);
+        let result = if text.trim().is_empty() {
+            match std::fs::remove_file(&file) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                r => r,
+            }
+        } else {
+            let mut text = text.to_string();
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            std::fs::write(&file, text)
+        };
+        match result {
+            Ok(()) => {
+                self.toasts.push(Toast::info(format!("Saved {}", gitout_core::model::GROUP_RULES_FILE)));
+                self.send(Request::Refresh);
+            }
+            Err(e) => self.toasts.push(Toast {
+                kind: ToastKind::Error,
+                text: format!("Could not save {}: {e}", file.display()),
+                details: None,
+                undo: None,
+            }),
         }
     }
 

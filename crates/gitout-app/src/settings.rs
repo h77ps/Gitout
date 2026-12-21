@@ -3,9 +3,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::change_groups::WorktreeGroups;
 use crate::worker::Options;
 
 pub const MAX_RECENT: usize = 15;
+/// How many change-group names are kept for reuse.
+pub const MAX_GROUP_NAMES: usize = 30;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -45,6 +48,12 @@ pub struct Settings {
     pub editor: String,
     /// Favorite branches, keyed by the repository's main worktree path.
     pub favorite_branches: BTreeMap<String, BTreeSet<String>>,
+    /// Split the Changes view into change groups that are committed one at a time.
+    pub change_groups: bool,
+    /// Change-group names used before, most recent first, offered again in every repository.
+    pub group_names: Vec<String>,
+    /// Change groups made in the app, keyed by worktree path.
+    pub worktree_groups: BTreeMap<String, WorktreeGroups>,
 }
 
 /// What double-clicking a file in the Changes lists does.
@@ -102,6 +111,9 @@ impl Default for Settings {
             file_double_click: FileDoubleClick::default(),
             editor: String::new(),
             favorite_branches: BTreeMap::new(),
+            change_groups: false,
+            group_names: Vec::new(),
+            worktree_groups: BTreeMap::new(),
         }
     }
 }
@@ -129,6 +141,29 @@ impl Settings {
         if set.is_empty() {
             self.favorite_branches.remove(&key);
         }
+    }
+
+    /// The change groups of the worktree at `workdir`.
+    pub fn groups(&self, workdir: &Path) -> Option<&WorktreeGroups> {
+        self.worktree_groups.get(&*workdir.to_string_lossy())
+    }
+
+    /// Changes the change groups of the worktree at `workdir`; an entry left empty is removed.
+    pub fn edit_groups<R>(&mut self, workdir: &Path, f: impl FnOnce(&mut WorktreeGroups) -> R) -> R {
+        let key = workdir.to_string_lossy().into_owned();
+        let wt = self.worktree_groups.entry(key.clone()).or_default();
+        let r = f(wt);
+        if wt.is_empty() {
+            self.worktree_groups.remove(&key);
+        }
+        r
+    }
+
+    /// Moves `name` to the front of the reusable group names.
+    pub fn remember_group_name(&mut self, name: &str) {
+        self.group_names.retain(|n| n != name);
+        self.group_names.insert(0, name.to_string());
+        self.group_names.truncate(MAX_GROUP_NAMES);
     }
 
     pub fn worker_options(&self) -> Options {
@@ -176,9 +211,36 @@ mod tests {
     }
 
     #[test]
+    fn change_groups_are_per_worktree_and_round_trip() {
+        let mut s = Settings::default();
+        let (a, b) = (Path::new("/a"), Path::new("/b"));
+        s.edit_groups(a, |g| g.assign(&["x.rs".into()], Some("Back end")));
+        s.edit_groups(b, |g| g.add_group("DB"));
+        assert_eq!(s.groups(a).unwrap().groups, ["Back end"]);
+        assert_eq!(s.groups(b).unwrap().groups, ["DB"]);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        s.edit_groups(b, |g| g.delete("DB"));
+        assert!(s.groups(b).is_none(), "an empty entry is dropped");
+    }
+
+    #[test]
+    fn group_names_are_deduped_most_recent_first_and_capped() {
+        let mut s = Settings::default();
+        for i in 0..40 {
+            s.remember_group_name(&format!("g{i}"));
+        }
+        assert_eq!(s.group_names.len(), MAX_GROUP_NAMES);
+        s.remember_group_name("g20");
+        assert_eq!(s.group_names[0], "g20");
+        assert_eq!(s.group_names.iter().filter(|n| *n == "g20").count(), 1);
+    }
+
+    #[test]
     fn deserializes_missing_fields_with_defaults() {
         let s: Settings = serde_json::from_str(r#"{"dark": false}"#).unwrap();
         assert!(!s.dark);
         assert_eq!(s.context_lines, 3);
+        assert!(!s.change_groups, "change groups are off unless switched on");
     }
 }

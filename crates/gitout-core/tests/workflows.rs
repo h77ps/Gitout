@@ -282,7 +282,7 @@ fn interactive_rebase_edit_stops() {
     assert!(matches!(t.repo.state().unwrap(), RepoState::Rebasing { interactive: true }));
     t.write("c.txt", "c edited\n");
     t.run(Op::StageAll);
-    t.run(Op::Commit { message: s("C edited"), amend: true, signoff: false, allow_empty: false });
+    t.run(Op::Commit { message: s("C edited"), amend: true, signoff: false, allow_empty: false, only: Vec::new() });
     t.run(Op::Continue);
     assert_eq!(t.repo.state().unwrap(), RepoState::Clean);
     assert_eq!(t.log_subjects(), vec!["D", "C edited", "B", "A", "initial"]);

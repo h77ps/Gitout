@@ -884,6 +884,7 @@ mod tests {
             stashes: vec![],
             worktrees: vec![],
             submodules: vec![],
+            group_rules: None,
         }
     }
 

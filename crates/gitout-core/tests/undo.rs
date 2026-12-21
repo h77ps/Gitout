@@ -41,7 +41,7 @@ fn refusal(t: &TestRepo, j: &UndoJournal) -> String {
 }
 
 fn commit_op(message: &str, amend: bool) -> Op {
-    Op::Commit { message: message.into(), amend, signoff: false, allow_empty: false }
+    Op::Commit { message: message.into(), amend, signoff: false, allow_empty: false, only: Vec::new() }
 }
 
 /// main: initial, a; feature (from initial): f1, f2. Checked out: main.

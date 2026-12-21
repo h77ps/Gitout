@@ -39,6 +39,9 @@ pub enum Op {
         amend: bool,
         signoff: bool,
         allow_empty: bool,
+        /// When not empty, commit only these files, with all their changes (staged or not);
+        /// other staged changes stay staged. Include both paths of a staged rename.
+        only: Vec<String>,
     },
     CheckoutFileAt {
         rev: String,
@@ -249,7 +252,9 @@ impl Op {
             ApplyPatch { cached: true, reverse: false, .. } => "Stage selection".into(),
             ApplyPatch { cached: true, reverse: true, .. } => "Unstage selection".into(),
             ApplyPatch { .. } => "Discard selection".into(),
+            Commit { amend: true, only, .. } if !only.is_empty() => format!("Amend commit with {}", count(only)),
             Commit { amend: true, .. } => "Amend commit".into(),
+            Commit { only, .. } if !only.is_empty() => format!("Commit {}", count(only)),
             Commit { .. } => "Commit".into(),
             CheckoutFileAt { rev, path } => format!("Checkout {path} at {}", short(rev)),
             CreateBranch { name, .. } => format!("Create branch {name}"),
@@ -424,6 +429,14 @@ impl Repo {
         run(&["worktree", "add", "--track", "-b", branch, path, &tracking])
     }
 
+    /// Whether `path` is in the working tree or the index.
+    fn known_path(&self, path: &str) -> bool {
+        if self.workdir().join(path).symlink_metadata().is_ok() {
+            return true;
+        }
+        self.git2().and_then(|r| Ok(r.index()?)).is_ok_and(|i| i.get_path(Path::new(path), 0).is_some())
+    }
+
     pub fn execute(&self, op: &Op) -> Result<String> {
         self.execute_with_progress(op, &mut |_| {})
     }
@@ -466,7 +479,15 @@ impl Repo {
                 args.push("-");
                 cli.run_with_stdin(&args, patch.as_bytes()).map(|o| o.text())
             }
-            Commit { message, amend, signoff, allow_empty } => {
+            Commit { message, amend, signoff, allow_empty, only } => {
+                if !only.is_empty() {
+                    // `add` refuses a path that is in neither the index nor the working tree
+                    // (the old path of a staged rename), but `commit -- <paths>` needs it
+                    let add: Vec<String> = only.iter().filter(|p| self.known_path(p)).cloned().collect();
+                    if !add.is_empty() {
+                        run(&args_with_paths(&["add", "-A"], &add))?;
+                    }
+                }
                 let mut args = vec!["commit", "-F", "-"];
                 if *amend {
                     args.push("--amend");
@@ -476,6 +497,10 @@ impl Repo {
                 }
                 if *allow_empty {
                     args.push("--allow-empty");
+                }
+                if !only.is_empty() {
+                    args.push("--");
+                    args.extend(only.iter().map(String::as_str));
                 }
                 cli.run_with_stdin(&args, message.as_bytes()).map(|o| o.text())
             }

@@ -24,7 +24,7 @@ warnings`). Before every commit, run the local gates:
 2. **Click through the features added since the last pass** (`scripts/try/*.sh` set up a scratch repository
    per scenario and open the app on it; see `scripts/try/README.md`), all unit-tested but never used in the
    running app: Compare view, history multi-select + cherry-pick, drag to reorder in the rebase editor,
-   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, branch order by recent use, sidebar Collapse all / Expand all, branch multi-select (Ctrl/Shift+click) and Delete N branches, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), HEAD history (View menu, its right-click menu, live update after terminal commands), Terminal mode (Ctrl+` there and back, scrolling in Claude Code, `less` and a plain shell, Shift+wheel, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
+   error details window, diff/merge tool settings and "Open in diff tool" menus, Changes List/Tree toggle and folder menus, branch favorites, branch order by recent use, sidebar Collapse all / Expand all, branch multi-select (Ctrl/Shift+click) and Delete N branches, Add worktree from a remote branch, Open in editor, the built-in diff and merge tools (typing in the result especially), Save and mark resolved from `git mergetool`, the Settings register dialog, the submodule menu, Add submodule and Remove submodule, the force push buttons, sideways scrolling and the wrap toggle in diffs, tab pinning and dragging, submodule update to latest, the double-click setting, the UI scale slider, resizing the commit details panel, the merge tool file menu and Next button, squashing commits (the disabled reasons, the dialog, squashing in the middle of a branch), uncommit (the Changes button, the history menu, the pushed warning, the message coming back), undo and redo (toolbar, Ctrl+Z / Ctrl+Shift+Z, the toast's Undo button, the confirmation, View → Undo history; try discard, stash, merge, squash, branch delete), HEAD history (View menu, its right-click menu, live update after terminal commands), change groups (`scripts/try/groups.sh`: turn them on in Settings, pick files with Ctrl/Shift+click, drag them onto a group, New group from selection, the wand switch, commit one group, undo it, edit the rules), Terminal mode (Ctrl+` there and back, scrolling in Claude Code, `less` and a plain shell, Shift+wheel, Ctrl+H and Ctrl+Shift+G, typing, Ctrl+C, copy/paste with Ctrl+Shift+C/V, `less`/`vim`, resizing the window, new/close/rename/restart tabs, the Shell dropdown and Custom…, leaving and coming back to a running command, Windows shells).
 3. **Undo (Phase 8):** all six steps done in code and tests; not yet clicked through (item 2).
 4. **Rename to Gitout (Phase 9):** 9.1 to 9.5 done. Left:
    9.6 (release), 9.7 (check an upgrade on each OS). The local folder is still `oxigit`.
@@ -459,6 +459,33 @@ Steps (each a commit; gates after each):
   registration move over by themselves.
 - [ ] 9.7 Verify: `grep -ri oxigit` finds only the migration code, its tests and the "formerly" notes; an
   upgrade on each OS keeps settings and recent repositories; difftool/mergetool work after re-registering.
+
+### Phase 10: Change groups
+
+Goal: with a setting on (View → Settings → "Change groups", off by default; off, Changes is as before),
+working-copy files sort into named groups ("Front end", "Back end", "DB"…) committed one at a time. A file is
+in at most one group, by hand (kept in settings per worktree, `Settings::worktree_groups`) or by path rules in
+`.gitout-groups` at the worktree root (shareable). Hand placement beats rules; each group's rules can be
+switched off (the wand button). Group names are remembered for reuse in any repository
+(`Settings::group_names`). Committing a group commits **all** changes in its files, staged or not.
+
+- [x] 10.1 `change_groups.rs`: rules parser, pattern matcher (partial: `web/` folder prefix or substring;
+  glob: `*`/`?` in one folder, `**` across, no `/` → file name), `WorktreeGroups` (assign, rename, delete,
+  Auto switch, prune of files with no changes), `group()` sorting the status into groups, `GroupEdit` +
+  `apply_edits` (the app applies them to settings). 13 tests.
+- [x] 10.2 Settings fields, the toggle in the Settings window. 3 tests.
+- [x] 10.3 Core `Op::Commit { only }`: `add -A` the files git knows (not a staged rename's old path), then
+  `commit -- <paths>`. Undo uses `Mixed` mode, so the index comes back exactly. `tests/group_commit.rs`
+  (5 tests, incl. refusal during a merge and undo).
+- [x] 10.4 `RepoSnapshot::group_rules`: the rules file is read with the snapshot; the watcher picks up edits.
+- [x] 10.5 Changes view: a section per group (header: count, wand, "Commit…", right-click menu: stage /
+  unstage / discard the group, rename, delete, rules), "Unstaged, no group" / "Staged, no group" lists;
+  Ctrl/Shift+click picks files, Ctrl+A all, Esc none; drag picked files onto a group (or onto the no-group
+  lists); "Move to group ▸" / "New group…" / "Remove from group" on files and folders; the "Group" menu above
+  the lists; a "Commit" target box over the commit message. Dialogs: new group (with used names), rename,
+  rules editor. 3 view tests.
+- [x] 10.6 `scripts/try/groups.sh`.
+- [ ] 10.7 Click through it (item 2 in Next up): dragging, the picks, the wand, committing a group and undo.
 
 ## Verification
 - [x] **Core integration tests** (`crates/gitout-core/tests/`, 77 tests): hunk/line staging, ff vs no-ff vs

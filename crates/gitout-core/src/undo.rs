@@ -124,6 +124,8 @@ pub struct UndoJournal {
 /// How undo reverses `op`, or `None` when the journal does not record it.
 pub fn undo_mode(op: &Op) -> Option<UndoMode> {
     match op {
+        // committing only some files also stages them first: undo puts the index back as it was
+        Op::Commit { only, .. } if !only.is_empty() => Some(UndoMode::Mixed),
         Op::Commit { .. } | Op::Uncommit { .. } => Some(UndoMode::Soft),
         Op::Reset { mode: ResetMode::Soft, .. } => Some(UndoMode::Soft),
         Op::Reset { mode: ResetMode::Mixed, .. } => Some(UndoMode::Mixed),
@@ -389,7 +391,7 @@ impl Repo {
         }
         match entry.mode {
             UndoMode::Mixed if now.index != after.index => {
-                return Err("You have staged changes since: undoing the reset would unstage them.".into());
+                return Err("You have staged changes since: undoing would unstage them.".into());
             }
             UndoMode::Files if now.files != after.files || now.index != after.index => {
                 return Err("You have changed files since: undoing would overwrite them.".into());

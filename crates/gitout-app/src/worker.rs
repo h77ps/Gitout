@@ -523,7 +523,8 @@ mod tests {
             "staging is not recorded"
         );
 
-        let commit = Op::Commit { message: "b".into(), amend: false, signoff: false, allow_empty: false };
+        let commit =
+            Op::Commit { message: "b".into(), amend: false, signoff: false, allow_empty: false, only: Vec::new() };
         w.send(Request::Run(commit));
         let seen = wait_for(&w, |r| matches!(r, Response::UndoState(_)));
         let id = match seen.iter().find(|r| matches!(r, Response::OpFinished { .. })) {

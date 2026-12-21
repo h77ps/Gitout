@@ -345,7 +345,12 @@ pub struct RepoSnapshot {
     pub stashes: Vec<StashEntry>,
     pub worktrees: Vec<WorktreeInfo>,
     pub submodules: Vec<SubmoduleInfo>,
+    /// Text of the change-group rules file (`GROUP_RULES_FILE`) in the worktree, if there is one.
+    pub group_rules: Option<String>,
 }
+
+/// The file, at the worktree root, that holds rules for grouping changes by path.
+pub const GROUP_RULES_FILE: &str = ".gitout-groups";
 
 /// How a submodule's checkout compares with what the project records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

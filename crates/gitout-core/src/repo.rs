@@ -81,6 +81,7 @@ impl Repo {
             stashes: self.stashes()?,
             worktrees: self.worktrees()?,
             submodules: self.submodules()?,
+            group_rules: std::fs::read_to_string(self.workdir.join(crate::model::GROUP_RULES_FILE)).ok(),
         })
     }
 }

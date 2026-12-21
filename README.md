@@ -12,6 +12,10 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 - Open, clone or init repositories, each in its own tab (pin tabs, drag to reorder); live refresh when the
   repository changes on disk, including from a terminal
 - Changes as a list or a folder tree; stage, unstage and discard by file, hunk or single line
+- **Change groups** (optional, View → Settings): sort your changes into named groups such as "Front end",
+  "Back end" and "DB", by hand (pick several files and drag them onto a group) or by path rules in a
+  `.gitout-groups` file you can commit and share, then commit one group at a time, staged or not, while the
+  rest stays as it is. Group names are kept for reuse.
 - Commit, amend and sign-off (signing follows your git config); **uncommit** the last commit, its changes back
   as staged files
 - History with a commit graph, search by message, author or SHA, commit details and diffs, and an option to
