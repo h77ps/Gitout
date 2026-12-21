@@ -11,7 +11,13 @@
 The repository is on GitHub (`origin`); `.github/workflows/ci.yml` runs fmt, clippy and tests on Ubuntu,
 Windows and macOS for every push. Code behind `cfg(windows)`/`cfg(unix)` is only checked there, so also run
 clippy for Windows locally (`cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D
-warnings`). Before every commit, run the local gates:
+warnings`). CI failed on every push from 2026-12-18 to 12-21: on Windows, ops in tests read the runner's
+system git config (`core.autocrlf=true`), so submodules were checked out with CRLF (fixed: `TestRepo` sets
+`GIT_CONFIG_NOSYSTEM` for ops too; reproduce with `GIT_CONFIG_SYSTEM=<file with autocrlf = true> cargo test`);
+on macOS, `view_shortcuts` pressed Ctrl instead of Cmd for Ctrl/Cmd+1..3 (a test bug: the app was right; the
+test now checks both keyboards on every OS). macOS jobs are also sometimes never given a runner by GitHub. `gh`
+is installed and logged in, for reading CI runs (`gh run list`, `gh run view <id> --log-failed`). Before every
+commit, run the local gates:
 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 
 1. **Finish the manual end-to-end pass** (see Verification). Done on 2026-12-17: the app launches, opens a

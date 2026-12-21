@@ -40,6 +40,9 @@ impl TestRepo {
         configure(dir.path());
         let mut repo = Repo::open(dir.path()).unwrap();
         repo.set_helper_exe(Some(PathBuf::from(env!("CARGO_BIN_EXE_gitout-helper"))));
+        // like `git_in`: the machine's system config stays out of ops too (Git for Windows sets
+        // core.autocrlf=true there, which checks submodules out with CRLF)
+        repo.set_env("GIT_CONFIG_NOSYSTEM", "1");
         TestRepo { dir, repo }
     }
 

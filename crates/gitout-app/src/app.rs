@@ -1248,8 +1248,14 @@ mod tests {
     use egui::{Key, Modifiers};
 
     /// Modifiers as the OS reports Control held: on Linux and Windows it is also `command`.
-    fn ctrl(shift: bool) -> Modifiers {
-        Modifiers { ctrl: true, command: !cfg!(target_os = "macos"), shift, ..Default::default() }
+    /// The Ctrl key as the keyboard reports it: it is also `command` on Windows and Linux, but not on macOS.
+    fn ctrl(mac: bool, shift: bool) -> Modifiers {
+        Modifiers { ctrl: true, command: !mac, shift, ..Default::default() }
+    }
+
+    /// The command key: Ctrl on Windows and Linux, Cmd on macOS.
+    fn cmd(mac: bool) -> Modifiers {
+        if mac { Modifiers { mac_cmd: true, command: true, ..Default::default() } } else { ctrl(false, false) }
     }
 
     /// Runs one frame with a key press; returns the shortcut read and whether the key was left for others.
@@ -1267,19 +1273,26 @@ mod tests {
         got
     }
 
+    /// Checked with both keyboards on every OS (egui's matching does not depend on it), so a macOS
+    /// mistake shows up in the Linux CI job too.
     #[test]
     fn view_shortcuts() {
-        for term in [false, true] {
-            assert_eq!(press(Key::Backtick, ctrl(false), term).0, Some(ViewKey::ToggleTerminal), "{term}");
-            assert_eq!(press(Key::G, ctrl(true), term).0, Some(ViewKey::Changes), "{term}");
-            assert_eq!(press(Key::Num1, ctrl(false), term).0, Some(ViewKey::Changes), "{term}");
-            assert_eq!(press(Key::Num2, ctrl(false), term).0, Some(ViewKey::History), "{term}");
-            assert_eq!(press(Key::Num3, ctrl(false), term).0, Some(ViewKey::Terminal), "{term}");
-            assert_eq!(press(Key::H, Modifiers::NONE, term), (None, true), "{term}");
-            assert_eq!(press(Key::G, ctrl(false), term), (None, true), "Ctrl+G stays free: {term}");
+        for mac in [false, true] {
+            for term in [false, true] {
+                let at = format!("mac {mac}, in terminal {term}");
+                assert_eq!(press(Key::Backtick, ctrl(mac, false), term).0, Some(ViewKey::ToggleTerminal), "{at}");
+                assert_eq!(press(Key::G, ctrl(mac, true), term).0, Some(ViewKey::Changes), "{at}");
+                assert_eq!(press(Key::Num1, cmd(mac), term).0, Some(ViewKey::Changes), "{at}");
+                assert_eq!(press(Key::Num2, cmd(mac), term).0, Some(ViewKey::History), "{at}");
+                assert_eq!(press(Key::Num3, cmd(mac), term).0, Some(ViewKey::Terminal), "{at}");
+                assert_eq!(press(Key::H, Modifiers::NONE, term), (None, true), "{at}");
+                assert_eq!(press(Key::G, ctrl(mac, false), term), (None, true), "Ctrl+G stays free: {at}");
+            }
+            assert_eq!(press(Key::H, ctrl(mac, false), false), (Some(ViewKey::History), false), "mac {mac}");
+            assert_eq!(press(Key::H, ctrl(mac, false), true), (None, true), "a shell reads Ctrl+H as Backspace");
         }
-        assert_eq!(press(Key::H, ctrl(false), false), (Some(ViewKey::History), false));
-        assert_eq!(press(Key::H, ctrl(false), true), (None, true), "a shell reads Ctrl+H as Backspace");
+        // on macOS the number keys go with Cmd: Ctrl+1 is left alone
+        assert_eq!(press(Key::Num1, ctrl(true, false), false), (None, true));
     }
 
     /// Runs one frame with a key press; returns the undo shortcut read (`Some(true)` = redo).
