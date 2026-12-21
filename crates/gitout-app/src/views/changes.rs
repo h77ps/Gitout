@@ -1,6 +1,6 @@
 //! Working copy: conflicts, unstaged and staged files, commit box, diff. With change groups on,
-//! a tab strip above the lists shows every change ("Changes") or one group per tab; the commit
-//! button commits what the tab shows.
+//! a tab strip across the view (above the lists and the diff) shows every change ("Changes") or one
+//! group per tab; the commit button commits what the tab shows.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,12 +33,13 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
         tab.file_picks.picked.retain(|p| tab.change_order.contains(p));
     }
     let names = grouped.as_ref().map(|g| menu_names(g, &settings.group_names)).unwrap_or_default();
+    // the group tabs span the view, above the file lists and the diff: they need the width
+    if let Some(g) = &grouped {
+        egui::Panel::top("group_tabs")
+            .resizable(false)
+            .show(ui, |ui| group_tabs(ui, tab, g, active.as_ref(), &names, actions));
+    }
     egui::Panel::left("changes_list").resizable(true).default_size(340.0).min_size(220.0).show(ui, |ui| {
-        if let Some(g) = &grouped {
-            egui::Panel::top("group_tabs")
-                .resizable(false)
-                .show(ui, |ui| group_tabs(ui, tab, g, active.as_ref(), &names, actions));
-        }
         egui::Panel::bottom("commit_box").resizable(false).show(ui, |ui| commit_box(ui, tab, active.as_ref(), actions));
         egui::CentralPanel::no_frame().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -216,7 +217,11 @@ fn new_group_dialog(paths: Vec<String>, names: &[String]) -> Action {
 }
 
 fn rules_dialog(tab: &RepoTab) -> Action {
-    let text = tab.snapshot.as_ref().and_then(|s| s.group_rules.clone()).unwrap_or_default();
+    let text = tab
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.group_rules.clone())
+        .unwrap_or_else(|| crate::change_groups::RULES_EXAMPLE.to_string());
     Action::Dialog(Dialog::GroupRules { text })
 }
 
@@ -244,102 +249,116 @@ fn group_tabs(
     let mut dragging = None;
     let mut moved = None;
     ui.add_space(4.0);
-    egui::ScrollArea::horizontal().id_salt("group_tab_strip").auto_shrink([false, true]).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            // "Changes": every file, like with groups off
-            let r = ui
-                .add(
-                    egui::Button::selectable(active.is_none(), format!("Changes  {total}"))
-                        .min_size(egui::vec2(0.0, 24.0)),
-                )
-                .on_hover_text(
-                    "Every change; commits the staged files. Drop files here to take them out of their group",
-                );
-            if r.clicked() {
-                actions.push(Action::ShowGroup(None));
+    // Rules stays at the right; the tabs scroll in the rest. In a row: right_to_left on its own takes the
+    // panel's whole height and centres in it, and the panel then grows a little every frame.
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let rules = tab.snapshot.as_ref().and_then(|s| s.group_rules.as_deref());
+            if ui
+                .add(theme::tool_button(icon::MAGIC_WAND, "Rules"))
+                .on_hover_text(crate::change_groups::rules_button_hover(rules))
+                .clicked()
+            {
+                actions.push(rules_dialog(tab));
             }
-            file_drop_target(ui, &r, None, actions);
-            r.context_menu(|ui| {
-                if ui.button("New group…").clicked() {
-                    actions.push(new_group_dialog(Vec::new(), names));
-                    ui.close();
-                }
-                if ui.button(format!("Edit rules ({GROUP_RULES_FILE})…")).clicked() {
-                    actions.push(rules_dialog(tab));
-                    ui.close();
-                }
-            });
-            ui.add_space(6.0);
-            for (i, group) in g.groups.iter().enumerate() {
-                let selected = active.is_some_and(|a| a.name == group.name);
-                let mut label = egui::text::LayoutJob::default();
-                let font = egui::TextStyle::Button.resolve(ui.style());
-                let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
-                if group.has_rules {
-                    let wand = if group.auto { icon::MAGIC_WAND } else { icon::HAND };
-                    label.append(&format!("{wand} "), 0.0, egui::TextFormat::simple(font.clone(), color));
-                }
-                label.append(&group.name, 0.0, egui::TextFormat::simple(font.clone(), color));
-                let weak = ui.visuals().weak_text_color();
-                label.append(&format!("  {}", group.len()), 0.0, egui::TextFormat::simple(font, weak));
-                let r = ui
-                    .add(
-                        egui::Button::selectable(selected, label)
-                            .min_size(egui::vec2(0.0, 24.0))
-                            .sense(egui::Sense::click_and_drag()),
-                    )
-                    .on_hover_text(group_hover(group));
-                if r.clicked() || r.drag_started() {
-                    actions.push(Action::ShowGroup(Some(group.name.clone())));
-                }
-                if r.middle_clicked() && !group.has_rules {
-                    delete_group(tab, group, actions);
-                }
-                if r.dragged() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                    dragging = Some(i);
-                }
-                if r.drag_stopped()
-                    && let Some(x) = ui.ctx().pointer_latest_pos().map(|p| p.x)
-                {
-                    moved = Some((i, x));
-                }
-                file_drop_target(ui, &r, Some(&group.name), actions);
-                r.context_menu(|ui| {
-                    if ui.add_enabled(i > 0, egui::Button::new("Move left")).clicked() {
-                        moved = Some((i, f32::NEG_INFINITY));
-                        ui.close();
+            egui::ScrollArea::horizontal().id_salt("group_tab_strip").auto_shrink([false, true]).show(ui, |ui| {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    // "Changes": every file, like with groups off
+                    let r = ui
+                        .add(
+                            egui::Button::selectable(active.is_none(), format!("Changes  {total}"))
+                                .min_size(egui::vec2(0.0, 24.0)),
+                        )
+                        .on_hover_text(
+                            "Every change; commits the staged files. Drop files here to take them out of their group",
+                        );
+                    if r.clicked() {
+                        actions.push(Action::ShowGroup(None));
                     }
-                    if ui.add_enabled(i + 1 < g.groups.len(), egui::Button::new("Move right")).clicked() {
-                        moved = Some((i, f32::INFINITY));
-                        ui.close();
+                    file_drop_target(ui, &r, None, actions);
+                    r.context_menu(|ui| {
+                        if ui.button("New group…").clicked() {
+                            actions.push(new_group_dialog(Vec::new(), names));
+                            ui.close();
+                        }
+                        if ui.button(format!("Edit rules ({GROUP_RULES_FILE})…")).clicked() {
+                            actions.push(rules_dialog(tab));
+                            ui.close();
+                        }
+                    });
+                    ui.add_space(6.0);
+                    for (i, group) in g.groups.iter().enumerate() {
+                        let selected = active.is_some_and(|a| a.name == group.name);
+                        let mut label = egui::text::LayoutJob::default();
+                        let font = egui::TextStyle::Button.resolve(ui.style());
+                        let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+                        if group.has_rules {
+                            let wand = if group.auto { icon::MAGIC_WAND } else { icon::HAND };
+                            label.append(&format!("{wand} "), 0.0, egui::TextFormat::simple(font.clone(), color));
+                        }
+                        label.append(&group.name, 0.0, egui::TextFormat::simple(font.clone(), color));
+                        let weak = ui.visuals().weak_text_color();
+                        label.append(&format!("  {}", group.len()), 0.0, egui::TextFormat::simple(font, weak));
+                        let r = ui
+                            .add(
+                                egui::Button::selectable(selected, label)
+                                    .min_size(egui::vec2(0.0, 24.0))
+                                    .sense(egui::Sense::click_and_drag()),
+                            )
+                            .on_hover_text(group_hover(group));
+                        if r.clicked() || r.drag_started() {
+                            actions.push(Action::ShowGroup(Some(group.name.clone())));
+                        }
+                        if r.middle_clicked() && !group.has_rules {
+                            delete_group(tab, group, actions);
+                        }
+                        if r.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            dragging = Some(i);
+                        }
+                        if r.drag_stopped()
+                            && let Some(x) = ui.ctx().pointer_latest_pos().map(|p| p.x)
+                        {
+                            moved = Some((i, x));
+                        }
+                        file_drop_target(ui, &r, Some(&group.name), actions);
+                        r.context_menu(|ui| {
+                            if ui.add_enabled(i > 0, egui::Button::new("Move left")).clicked() {
+                                moved = Some((i, f32::NEG_INFINITY));
+                                ui.close();
+                            }
+                            if ui.add_enabled(i + 1 < g.groups.len(), egui::Button::new("Move right")).clicked() {
+                                moved = Some((i, f32::INFINITY));
+                                ui.close();
+                            }
+                            ui.separator();
+                            group_menu(ui, tab, group, actions);
+                        });
+                        let mut tab_rect = r.rect;
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if !group.has_rules {
+                            let x = ui
+                                .add(theme::tool_button(icon::X, "").small())
+                                .on_hover_text("Delete group (its files stay, in no group)");
+                            if x.clicked() {
+                                delete_group(tab, group, actions);
+                            }
+                            tab_rect = tab_rect.union(x.rect);
+                        }
+                        rects.push(tab_rect);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.add_space(6.0);
                     }
-                    ui.separator();
-                    group_menu(ui, tab, group, actions);
+                    let picked = picked_in_order(&tab.file_picks.picked, &tab.change_order);
+                    let hover = match picked.len() {
+                        0 => "New group (Ctrl/Shift+click files first to put them in it)".to_string(),
+                        n => format!("New group from the {n} chosen file{}", plural(n)),
+                    };
+                    if ui.add(theme::tool_button(icon::PLUS, "")).on_hover_text(hover).clicked() {
+                        actions.push(new_group_dialog(picked, names));
+                    }
                 });
-                let mut tab_rect = r.rect;
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if !group.has_rules {
-                    let x = ui
-                        .add(theme::tool_button(icon::X, "").small())
-                        .on_hover_text("Delete group (its files stay, in no group)");
-                    if x.clicked() {
-                        delete_group(tab, group, actions);
-                    }
-                    tab_rect = tab_rect.union(x.rect);
-                }
-                rects.push(tab_rect);
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add_space(6.0);
-            }
-            let picked = picked_in_order(&tab.file_picks.picked, &tab.change_order);
-            let hover = match picked.len() {
-                0 => "New group (Ctrl/Shift+click files first to put them in it)".to_string(),
-                n => format!("New group from the {n} chosen file{}", plural(n)),
-            };
-            if ui.add(theme::tool_button(icon::PLUS, "")).on_hover_text(hover).clicked() {
-                actions.push(new_group_dialog(picked, names));
-            }
+            });
         });
     });
     ui.add_space(2.0);
@@ -1077,6 +1096,66 @@ mod tests {
         );
         assert_eq!(display_order(&g, g.group("Web")), ["web/a.ts", "web/new.ts"]);
         assert!(display_order(&g, g.group("Empty")).is_empty());
+    }
+
+    /// The tabs need the width: they go across the whole view, above the file lists and the diff.
+    #[test]
+    fn the_group_tabs_span_the_lists_and_the_diff() {
+        use crate::views::repo::tests::{tab_on_repo, text_x};
+        let dir = tempfile::TempDir::new().unwrap();
+        let ctx = egui::Context::default();
+        let mut tab = tab_on_repo(dir.path(), &ctx);
+        let mut settings = Settings { change_groups: true, ..Default::default() };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+            ..Default::default()
+        };
+        let y_of = |shapes: &[egui::epaint::ClippedShape], needle: &str| {
+            shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text().contains(needle) => Some(t.pos.y),
+                _ => None,
+            })
+        };
+        // many frames: a panel sized by its content must not grow on its own (it once filled the window)
+        let mut heights = Vec::new();
+        let mut out = Default::default();
+        for _ in 0..30 {
+            let mut o = ctx.run_ui(input.clone(), |ui| show(ui, &mut tab, &mut settings, &mut Vec::new()));
+            o.textures_delta.clear();
+            // a strip that grows centres its tabs lower and lower
+            heights.push(y_of(&o.shapes, "Changes  ").unwrap_or(f32::NAN));
+            out = o;
+        }
+        assert!(heights.iter().all(|&y| y < 40.0), "the tabs stay at the top: {heights:?}");
+        let rules = text_x(&out.shapes, "Rules").expect("the Rules button");
+        assert!(rules > 1100.0, "at the right of the window, past the file list: {rules}");
+        let tabs = y_of(&out.shapes, "Changes  ").expect("the Changes tab");
+        let diff = y_of(&out.shapes, "Select a file").expect("the diff side");
+        let list = y_of(&out.shapes, "Commit").expect("the commit box");
+        assert!(tabs < diff && tabs < list, "tabs at y {tabs}, diff at {diff}, commit box at {list}");
+    }
+
+    #[test]
+    fn the_rules_button_is_at_the_right_of_a_one_row_tab_strip() {
+        use crate::views::repo::tests::{tab_on_repo, text_x};
+        let dir = tempfile::TempDir::new().unwrap();
+        let ctx = egui::Context::default();
+        let tab = tab_on_repo(dir.path(), &ctx);
+        let g = grouped();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0))),
+            ..Default::default()
+        };
+        let mut height = 0.0;
+        let mut out = ctx.run_ui(input, |ui| {
+            let r = egui::Panel::top("group_tabs").show(ui, |ui| group_tabs(ui, &tab, &g, None, &[], &mut Vec::new()));
+            height = r.response.rect.height();
+        });
+        out.textures_delta.clear();
+        let changes = text_x(&out.shapes, "Changes").expect("the Changes tab");
+        let rules = text_x(&out.shapes, "Rules").expect("the Rules button");
+        assert!(rules > 900.0 && changes < 100.0, "Changes at {changes}, Rules at {rules}");
+        assert!(height < 50.0, "one row, not {height} px");
     }
 
     #[test]

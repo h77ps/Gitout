@@ -14,7 +14,7 @@ write migrations/01_init.sql 'CREATE TABLE orders (id INTEGER PRIMARY KEY);'
 write db/schema.sql 'CREATE TABLE orders (id INTEGER PRIMARY KEY);'
 write README.md '# Shop'
 write .gitout-groups \
-    '# Gitout change groups: [Name], then path patterns (see Group > Edit rules)' \
+    '# Gitout change groups: [Name], then path patterns (the Rules button edits this)' \
     '[Front end]' 'web/' '*.css' \
     '[Back end]' 'server/**/*.rs' \
     '[DB]' 'migrations/' 'schema'
@@ -54,6 +54,6 @@ Try:
     changes too. Check History, and that the rest is still as it was. Ctrl+Z undoes the commit.
   - Tabs move by dragging (or right-click > Move left/right); × deletes a group made here (its files
     stay, in no group). Groups from the rules file have no ×: change them in the file.
-  - Right-click Changes > Edit rules… changes .gitout-groups; editing it in a terminal updates too.
+  - Rules (right of the tabs) changes .gitout-groups; editing it in a terminal updates too.
 EOF2
 launch shop

@@ -185,7 +185,10 @@ list (`ops/rebase.rs`) instead of a separate `--message-editor` helper mode. Vie
   the sidebar menu (one or all) and the Repository menu. The toolbar button is now "Update submodules".
   Its warning outline (submodules needing an update) is painted inside the button (`theme::add_outlined`)
   instead of set as its stroke, which made it 1 px taller and clipped at the bottom of the toolbar (2026-12-21,
-  1 test).
+  1 test). That was not enough: on Windows at 115% it was still cut off. The button row clipped to its
+  `max_rect`, one control tall, which ended exactly at the buttons' bottom edge (0 px to spare), so pixel
+  rounding at fractional scales cut the outline. The row now clips sideways only (1 test renders the toolbar
+  at 1.0 to 1.75 and wants a screen pixel to spare; it fails with the old clip).
 - [x] On/off buttons (History's "HEAD only" and "Remote branches", the toolbar's "Commands") use
   `theme::toggle_button`: a highlighted frame while on, flat while off. The history ones looked the same
   either way (2026-12-21, 1 test).
@@ -491,6 +494,16 @@ Steps (each a commit; gates after each):
   HEAD's history (a branch clicked in the sidebar) shows a notice with "Show all branches", which then scrolls
   to it. Not yet clicked through.
 
+### Dialogs fit the window (2026-12-21)
+- [x] No dialog is bigger than the window it is in (the squash dialog ran off the bottom, buttons and all).
+      `theme::modal` (every modal: the operation dialogs, Clone/Create/register tools, the interactive
+      rebase editor, the merge tool's confirmations, the Oxigit prompt) caps the width at the window less a
+      12 pt margin and the height at the window; the part in `theme::dialog_body` scrolls, and what comes
+      after it (the buttons) is measured and kept in view. `theme::fit_window` does it for Settings and
+      About (their content scrolls); HEAD history and Error details, which scroll inside already, get the
+      size cap only. 3 tests draw the dialogs at small sizes and 1.0 to 1.5 scale and want everything inside
+      the window and the buttons shown; each fails with the old code.
+
 ### Logging (2026-12-21)
 - [x] One `gitout.log` in the settings folder (`logging.rs`, on the `log` crate already in the build; no
       new crates). Never larger than 10 MB: when a line would pass that, the oldest half is dropped (at a
@@ -527,6 +540,15 @@ switched off (the wand button). Group names are remembered for reuse in any repo
   "Move to group ▸" / "New group…" / "Remove from group" on files and folders. Every rule group is a tab, files
   or not. Dialogs: new group (with used names), rename, rules editor. 4 view tests, 1 dialog test.
 - [x] 10.6 `scripts/try/groups.sh`.
+- [x] 10.6c The tab strip goes across the whole view, above the file lists and the diff (it was inside the
+      file list panel, with too little width). Its right-to-left part sits in a `ui.horizontal` row: on its
+      own, in a top-level panel, it centred itself in the panel's height and the panel grew 3 px every frame
+      until it filled the window. 1 test draws 30 frames; it fails with the old layout and without the row.
+- [x] 10.6b A Rules button at the right of the tab strip (outside its scroll area) opens the rules editor;
+      its hover says whether the file exists and what groups it has. With no file the editor starts from a
+      commented-out template (how the file works, example groups), saved as is it makes a file with no groups,
+      and a line under the editor names the groups
+      the text defines as you type (`RULES_EXAMPLE`, `rules_summary`, `rules_save`; 5 tests, one saving the template on a real repo).
 - [ ] 10.7 Click through it (item 2 in Next up): the tabs (switch, drag, ×, +), dragging files onto tabs, the
   picks, By rules, committing a group and undo.
 

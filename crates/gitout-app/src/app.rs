@@ -113,14 +113,15 @@ impl GitoutApp {
             return;
         }
         let mut answer = None;
-        egui::Modal::new(egui::Id::unique("old_tools_prompt")).show(ctx, |ui| {
-            ui.set_width(460.0);
+        theme::modal(ctx, egui::Id::unique("old_tools_prompt"), 460.0, |ui| {
             ui.heading("Oxigit is now Gitout");
             ui.add_space(4.0);
-            ui.label(
-                "Git is still set up to use Oxigit as its diff and merge tool (git difftool, git mergetool). \
-                 Switch it to Gitout? Where Oxigit was the default tool, Gitout becomes the default.",
-            );
+            theme::dialog_body(ui, |ui| {
+                ui.label(
+                    "Git is still set up to use Oxigit as its diff and merge tool (git difftool, git mergetool). \
+                     Switch it to Gitout? Where Oxigit was the default tool, Gitout becomes the default.",
+                )
+            });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.add(theme::primary_button(ui, "Switch to Gitout")).clicked() {
@@ -608,9 +609,9 @@ impl GitoutApp {
         let mut error: Option<String> = None;
         let mut done: Option<String> = None;
         let cloning = self.clone_job.is_some();
-        let resp = egui::Modal::new(egui::Id::unique("global_dialog")).show(ctx, |ui| {
-            ui.set_width(480.0);
-            match dialog {
+        let resp = theme::modal(ctx, egui::Id::unique("global_dialog"), 480.0, |ui| {
+            // all of it scrolls when it would not fit the window
+            theme::dialog_body(ui, |ui| match dialog {
                 GlobalDialog::Clone { url, dest } => {
                     ui.heading("Clone repository");
                     ui.label("URL");
@@ -719,7 +720,7 @@ impl GitoutApp {
                         }
                     });
                 }
-            }
+            })
         });
         if resp.should_close() && !cloning {
             close = true;
@@ -781,7 +782,8 @@ impl GitoutApp {
         }
         let before = self.settings.clone();
         let mut open = true;
-        egui::Window::new("Settings").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+        let window = egui::Window::new("Settings").open(&mut open).resizable(false).collapsible(false);
+        theme::fit_window(window, ctx).show(ctx, |ui| {
             egui::Grid::new("settings_grid").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
                 ui.label("Theme");
                 ui.horizontal(|ui| {
@@ -914,7 +916,8 @@ impl GitoutApp {
             return;
         }
         let mut open = true;
-        egui::Window::new("About Gitout").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        let window = egui::Window::new("About Gitout").open(&mut open).collapsible(false).resizable(false);
+        theme::fit_window(window, ctx).show(ctx, |ui| {
             ui.set_max_width(460.0);
             ui.heading(format!("Gitout {}", env!("CARGO_PKG_VERSION")));
             ui.label("A cross-platform Git client written in Rust with egui.");
@@ -1037,9 +1040,12 @@ impl GitoutApp {
         let Some(text) = &self.error_window else { return };
         let mut open = true;
         let mut copy = false;
-        egui::Window::new("Error details").open(&mut open).collapsible(false).default_size([640.0, 360.0]).show(
-            ctx,
-            |ui| {
+        egui::Window::new("Error details")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([640.0, 360.0])
+            .max_size(theme::dialog_room(ctx))
+            .show(ctx, |ui| {
                 egui::ScrollArea::both().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| {
                     ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true).extend());
                 });
@@ -1048,8 +1054,7 @@ impl GitoutApp {
                     copy = ui.button(format!("{}  Copy", icon::COPY)).clicked();
                     ui.weak("Every git command and its output is also in View → Command log.");
                 });
-            },
-        );
+            });
         if copy {
             ctx.copy_text(text.clone());
         }

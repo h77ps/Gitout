@@ -309,7 +309,7 @@ fn left_tools(
 
 fn dialogs(ui: &mut Ui, tool: &mut MergeTool, path: &str, actions: &mut Vec<Action>) {
     if tool.confirm_close {
-        let modal = egui::Modal::new(egui::Id::unique("merge_confirm_close")).show(ui.ctx(), |ui| {
+        let modal = theme::modal(ui.ctx(), egui::Id::unique("merge_confirm_close"), 400.0, |ui| {
             ui.heading("Discard the merge result?");
             ui.label("The result has changes that were not saved.");
             ui.add_space(8.0);
@@ -338,7 +338,7 @@ fn dialogs(ui: &mut Ui, tool: &mut MergeTool, path: &str, actions: &mut Vec<Acti
     }
     if tool.confirm_resolve {
         let (c, n) = (tool.state.conflicts_left(), tool.state.changes_left());
-        let modal = egui::Modal::new(egui::Id::unique("merge_confirm_resolve")).show(ui.ctx(), |ui| {
+        let modal = theme::modal(ui.ctx(), egui::Id::unique("merge_confirm_resolve"), 400.0, |ui| {
             ui.heading("Mark resolved anyway?");
             ui.label(format!(
                 "{c} conflict(s) and {n} change(s) have not been applied or ignored. The result is saved as it is \

@@ -32,6 +32,7 @@ pub fn window(ctx: &egui::Context, tab: &mut RepoTab, actions: &mut Vec<Action>)
         .id(egui::Id::unique(("reflog", &tab.path)))
         .open(&mut open)
         .default_size([720.0, 420.0])
+        .max_size(crate::theme::dialog_room(ctx))
         .show(ctx, |ui| {
             ui.weak(
                 "Every place HEAD has been, newest first, including commands run outside Gitout (git's reflog). \

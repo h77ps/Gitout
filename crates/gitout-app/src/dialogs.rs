@@ -344,6 +344,14 @@ impl Dialog {
         }
     }
 
+    /// How wide the dialog is (less in a narrow window).
+    fn width(&self) -> f32 {
+        match self {
+            Dialog::Squash { .. } => 560.0,
+            _ => 440.0,
+        }
+    }
+
     fn is_dangerous(&self) -> bool {
         match self {
             Dialog::Confirm { danger, .. } => *danger,
@@ -366,11 +374,12 @@ pub enum DialogOutcome {
 pub fn show(dialog: &mut Dialog, ctx: &egui::Context, snapshot: Option<&RepoSnapshot>) -> DialogOutcome {
     let mut outcome = DialogOutcome::Open;
     let error_id = egui::Id::unique("dialog_error");
-    let modal = egui::Modal::new(egui::Id::unique("gitout_dialog")).show(ctx, |ui| {
-        ui.set_width(440.0);
+    let width = dialog.width();
+    let modal = theme::modal(ctx, egui::Id::unique("gitout_dialog"), width, |ui| {
         ui.heading(dialog.title());
         ui.add_space(6.0);
-        let extra = body(dialog, ui, snapshot);
+        // the body scrolls when the dialog would not fit the window; the buttons stay in view
+        let extra = theme::dialog_body(ui, |ui| body(dialog, ui, snapshot));
         if let Some(a) = extra {
             outcome = DialogOutcome::Submit(a);
         }
@@ -477,6 +486,7 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
                     ),
                 );
             });
+            ui.weak(crate::change_groups::rules_summary(text));
         }
         Dialog::Merge { target, mode } => {
             let cur = snapshot.and_then(|s| s.head.branch.clone()).unwrap_or_else(|| "HEAD".into());
@@ -623,7 +633,6 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             }
         }
         Dialog::Squash { lines, message, pushed_to, .. } => {
-            ui.set_width(560.0);
             ui.label("These commits become one commit, with the files of the newest and the author of the oldest:");
             egui::ScrollArea::vertical().max_height(110.0).id_salt("squash_commits").show(ui, |ui| {
                 for l in lines.iter() {
@@ -736,7 +745,7 @@ fn short_target(t: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -846,6 +855,76 @@ mod tests {
             start: String::new(),
         };
         assert!(empty.submit().is_err());
+    }
+
+    /// Draws `dialog` in a window of `size` (screen pixels) at `scale`; panics if anything shown leaves the
+    /// window, or if a button is not fully in view.
+    pub(crate) fn assert_fits(
+        name: &str,
+        size: egui::Vec2,
+        scale: f32,
+        buttons: &[&str],
+        mut draw: impl FnMut(&egui::Context),
+    ) {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(scale);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size / scale);
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let at = format!("{name} in {}x{} at {scale}", size.x, size.y);
+        // a few frames: sizes measured in one frame are used in the next
+        for frame in 0..4 {
+            let mut out = ctx.run_ui(input.clone(), |ui| draw(ui.ctx()));
+            out.textures_delta.clear();
+            if frame < 3 {
+                continue;
+            }
+            for c in &out.shapes {
+                let shown = c.shape.visual_bounding_rect().intersect(c.clip_rect);
+                if shown.is_positive() {
+                    assert!(screen.expand(0.5).contains_rect(shown), "{at}: {shown:?} is outside {screen:?}");
+                }
+            }
+            for b in buttons {
+                let (rect, clip) = out
+                    .shapes
+                    .iter()
+                    .find_map(|c| match &c.shape {
+                        egui::Shape::Text(t) if t.galley.text() == *b => {
+                            Some((egui::Rect::from_min_size(t.pos, t.galley.size()), c.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{at}: the {b} button is not shown"));
+                assert!(
+                    clip.contains_rect(rect) && screen.contains_rect(rect),
+                    "{at}: {b} at {rect:?}, shown {clip:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dialogs_fit_in_small_windows() {
+        let squash = || Dialog::Squash {
+            commits: (0..30).map(|i| format!("{i:040}")).collect(),
+            lines: (0..30).map(|i| format!("{i:07}  Commit number {i}")).collect(),
+            message: (0..40).map(|i| format!("line {i}\n")).collect(),
+            pushed_to: vec!["origin/main".into(), "upstream/main".into()],
+        };
+        let rules = || Dialog::GroupRules { text: crate::change_groups::RULES_EXAMPLE.repeat(4) };
+        for (size, scale) in
+            [((1280.0, 720.0), 1.0), ((1280.0, 720.0), 1.15), ((1000.0, 560.0), 1.5), ((420.0, 360.0), 1.0)]
+        {
+            let size = egui::Vec2::from(size);
+            for (name, make, primary) in
+                [("squash", &squash as &dyn Fn() -> Dialog, "Squash"), ("rules", &rules, "Save")]
+            {
+                let mut d = make();
+                assert_fits(name, size, scale, &[primary, "Cancel"], |ctx| {
+                    show(&mut d, ctx, None);
+                });
+            }
+        }
     }
 
     #[test]

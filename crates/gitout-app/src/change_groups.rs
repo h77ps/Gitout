@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use gitout_core::model::{StatusEntry, WorkingStatus};
+use gitout_core::model::{GROUP_RULES_FILE, StatusEntry, WorkingStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
@@ -353,10 +353,107 @@ pub fn group(status: &WorkingStatus, rules: &[RuleGroup], wt: &WorktreeGroups) -
     out
 }
 
+/// What the rules editor starts with when the repo has no rules file: how the file works and an example,
+/// all commented out, so the file it makes has no groups until some are uncommented.
+pub const RULES_EXAMPLE: &str = "\
+# Change groups: files whose path matches a pattern go into that group by themselves.
+# [Name] starts a group; each line under it is a pattern. The first group that matches wins.
+#   web/            a folder (no * or ?: matches part of the path)
+#   schema          any path containing \"schema\"
+#   *.css           a file name anywhere (no / in the pattern)
+#   server/**/*.rs  ** spans folders; * and ? stay within one
+# Remove the # in front of the lines below to try it.
+#
+# [Front end]
+# web/
+# *.css
+#
+# [Back end]
+# server/**/*.rs
+#
+# [Database]
+# migrations/
+";
+
+/// One line naming the groups `text` defines, for under the rules editor.
+pub fn rules_summary(text: &str) -> String {
+    let groups = parse_rules(text);
+    if groups.is_empty() {
+        return "No groups yet.".into();
+    }
+    let parts: Vec<String> = groups
+        .iter()
+        .map(|g| match g.patterns.len() {
+            1 => format!("{}: 1 pattern", g.name),
+            n => format!("{}: {n} patterns", g.name),
+        })
+        .collect();
+    format!("{} group{}: {}", groups.len(), if groups.len() == 1 { "" } else { "s" }, parts.join(", "))
+}
+
+/// The hover text of the Rules button: whether the repo has a rules file, and what is in it.
+pub fn rules_button_hover(rules: Option<&str>) -> String {
+    match rules {
+        None => format!("Rules that put files in groups by their path. No {GROUP_RULES_FILE} yet: click to make one."),
+        Some(text) => format!("Edit {GROUP_RULES_FILE}. {}", rules_summary(text)),
+    }
+}
+
+/// What saving `text` in the rules editor does to the file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RulesSave {
+    Write,
+    Delete,
+    /// No file, and nothing written: no file is made.
+    Nothing,
+}
+
+pub fn rules_save(file_exists: bool, text: &str) -> RulesSave {
+    match (text.trim().is_empty(), file_exists) {
+        (true, true) => RulesSave::Delete,
+        (true, false) => RulesSave::Nothing,
+        (false, _) => RulesSave::Write,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gitout_core::model::ChangeKind;
+
+    #[test]
+    fn the_example_makes_no_groups_until_uncommented() {
+        assert!(parse_rules(RULES_EXAMPLE).is_empty());
+        let uncommented: String = RULES_EXAMPLE
+            .lines()
+            .skip(8)
+            .map(|l| l.trim_start_matches("# ").trim_start_matches('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let names: Vec<String> = parse_rules(&uncommented).into_iter().map(|g| g.name).collect();
+        assert_eq!(names, ["Front end", "Back end", "Database"]);
+        assert!(pattern_matches("server/**/*.rs", "server/api/user.rs"));
+    }
+
+    #[test]
+    fn the_summary_names_each_group() {
+        assert_eq!(rules_summary(""), "No groups yet.");
+        assert_eq!(rules_summary(RULES_EXAMPLE), "No groups yet.");
+        assert_eq!(rules_summary("[Web]\nweb/\n*.css\n[DB]\nmigrations/"), "2 groups: Web: 2 patterns, DB: 1 pattern");
+        assert_eq!(rules_summary("[Empty]"), "1 group: Empty: 0 patterns");
+        assert!(rules_button_hover(None).contains("No .gitout-groups yet"));
+        assert_eq!(rules_button_hover(Some("[DB]\ndb/")), "Edit .gitout-groups. 1 group: DB: 1 pattern");
+    }
+
+    #[test]
+    fn saving_the_example_makes_a_file_with_no_groups() {
+        assert_eq!(rules_save(false, RULES_EXAMPLE), RulesSave::Write, "the template, all comments");
+        assert!(parse_rules(RULES_EXAMPLE).is_empty());
+        assert_eq!(rules_save(false, ""), RulesSave::Nothing);
+        assert_eq!(rules_save(false, "[DB]\ndb/"), RulesSave::Write);
+        assert_eq!(rules_save(true, RULES_EXAMPLE), RulesSave::Write, "an existing file keeps its comments");
+        assert_eq!(rules_save(true, "  \n"), RulesSave::Delete);
+    }
 
     fn e(path: &str) -> StatusEntry {
         StatusEntry { path: path.into(), old_path: None, kind: ChangeKind::Modified }

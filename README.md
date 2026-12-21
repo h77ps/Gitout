@@ -15,7 +15,7 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 - **Change groups** (optional, View → Settings): a tab per group of changes, such as "Front end", "Back end"
   and "DB", next to a "Changes" tab with everything. Put files in a group by hand (pick several and drag them
   onto its tab, or + to make a group from them) or by path rules in a `.gitout-groups` file you can commit
-  and share. On a group's tab, Commit commits all its changes, staged or not, and leaves the rest as it is.
+  and share (the Rules button at the right of the tabs edits it; a new file starts as a commented template). On a group's tab, Commit commits all its changes, staged or not, and leaves the rest as it is.
   Group names are kept for reuse.
 - Commit, amend and sign-off (signing follows your git config); **uncommit** the last commit, its changes back
   as staged files

@@ -92,7 +92,12 @@ fn toolbar(ui: &mut Ui, tab: &RepoTab, settings: &mut Settings, actions: &mut Ve
             let full_id = egui::Id::unique(("toolbar_full_width", crate::editor::display_name(editor)));
             let full: Option<f32> = ui.data(|d| d.get_temp(full_id));
             let compact = full.is_some_and(|w| w > ui.available_width());
-            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+            // clip sideways only: the row is as tall as one control, the buttons (and the Update submodules
+            // outline) a little taller, and clipping their height cuts them off at fractional scales
+            let mut clip = ui.clip_rect();
+            clip.min.x = clip.min.x.max(ui.max_rect().min.x);
+            clip.max.x = clip.max.x.min(ui.max_rect().max.x);
+            ui.set_clip_rect(clip);
             let left = ui.min_rect().left();
             toolbar_buttons(ui, tab, snap, current, compact, settings, actions);
             if !compact {
@@ -413,11 +418,11 @@ fn util_trim(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A tab on a fresh repository (branch `main`, one commit), once its snapshot has arrived.
-    fn tab_on_repo(dir: &std::path::Path, ctx: &egui::Context) -> RepoTab {
+    pub(crate) fn tab_on_repo(dir: &std::path::Path, ctx: &egui::Context) -> RepoTab {
         let git = |args: &[&str]| {
             let ok = std::process::Command::new("git")
                 .args(args)
@@ -446,11 +451,57 @@ mod tests {
     }
 
     /// Where the text containing `needle` is painted (its left edge), if anywhere.
-    fn text_x(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<f32> {
+    pub(crate) fn text_x(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<f32> {
         shapes.iter().find_map(|c| match &c.shape {
             egui::Shape::Text(t) if t.galley.text().contains(needle) => Some(t.pos.x),
             _ => None,
         })
+    }
+
+    /// Seen on Windows at 115%: the warning outline of Update submodules was cut off at the bottom.
+    #[test]
+    fn the_update_submodules_outline_is_not_clipped_at_any_scale() {
+        use gitout_core::model::{SubmoduleInfo, SubmoduleState};
+        let dir = tempfile::TempDir::new().unwrap();
+        let ctx = egui::Context::default();
+        let mut tab = tab_on_repo(dir.path(), &ctx);
+        tab.snapshot.as_mut().unwrap().submodules.push(SubmoduleInfo {
+            name: "lib".into(),
+            path: "lib".into(),
+            url: None,
+            recorded: None,
+            head: None,
+            state: SubmoduleState::Uninitialized,
+        });
+        let mut settings = Settings::default();
+        for scale in [1.0, 1.1, 1.15, 1.25, 1.5, 1.75] {
+            ctx.set_pixels_per_point(scale);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 300.0) / scale)),
+                ..Default::default()
+            };
+            // two frames: the first one measures the buttons
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    egui::Panel::top("toolbar")
+                        .frame(theme::toolbar_frame(ui))
+                        .show(ui, |ui| toolbar(ui, &tab, &mut settings, &mut Vec::new()));
+                });
+                out.textures_delta.clear();
+                let outline = out
+                    .shapes
+                    .iter()
+                    .find_map(|c| match &c.shape {
+                        egui::Shape::Rect(r) if r.stroke.color == theme::WARNING => Some((r.rect, c.clip_rect)),
+                        _ => None,
+                    })
+                    .expect("the outline is painted");
+                let (rect, clip) = outline;
+                // a whole screen pixel to spare, for rounding and anti-aliasing
+                let room = (clip.max.y - rect.max.y).min(rect.min.y - clip.min.y) * scale;
+                assert!(room >= 1.0, "at {scale}: outline {rect:?} clipped by {clip:?} ({room} px to spare)");
+            }
+        }
     }
 
     #[test]

@@ -827,18 +827,21 @@ impl RepoTab {
 
     /// Writes the change-group rules file at the worktree root (an empty text removes it).
     fn save_group_rules(&mut self, text: &str) {
+        use crate::change_groups::{RulesSave, rules_save};
         let file = self.workdir().join(gitout_core::model::GROUP_RULES_FILE);
-        let result = if text.trim().is_empty() {
-            match std::fs::remove_file(&file) {
+        let result = match rules_save(file.exists(), text) {
+            RulesSave::Nothing => return,
+            RulesSave::Delete => match std::fs::remove_file(&file) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 r => r,
+            },
+            RulesSave::Write => {
+                let mut text = text.to_string();
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                std::fs::write(&file, text)
             }
-        } else {
-            let mut text = text.to_string();
-            if !text.ends_with('\n') {
-                text.push('\n');
-            }
-            std::fs::write(&file, text)
         };
         match result {
             Ok(()) => {
@@ -963,6 +966,41 @@ pub fn clean_error(e: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Polls until the snapshot's rules file is `want`.
+    fn wait_for_rules(tab: &mut RepoTab, want: Option<&str>) {
+        let start = std::time::Instant::now();
+        while tab.snapshot.as_ref().map(|s| s.group_rules.as_deref()) != Some(want) {
+            assert!(start.elapsed().as_secs() < 20, "rules still {:?}", tab.snapshot.as_ref().map(|s| &s.group_rules));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            tab.poll();
+        }
+    }
+
+    #[test]
+    fn saving_the_rules_template_makes_a_file_with_no_groups() {
+        use crate::change_groups::{RULES_EXAMPLE, WorktreeGroups, group, parse_rules};
+        let dir = tempfile::TempDir::new().unwrap();
+        let ctx = egui::Context::default();
+        let mut tab = crate::views::repo::tests::tab_on_repo(dir.path(), &ctx);
+        let file = dir.path().join(gitout_core::model::GROUP_RULES_FILE);
+        assert!(!file.exists());
+
+        tab.save_group_rules(RULES_EXAMPLE);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), RULES_EXAMPLE, "the template, as is");
+        wait_for_rules(&mut tab, Some(RULES_EXAMPLE));
+        let s = tab.snapshot.as_ref().unwrap();
+        let g = group(&s.status, &parse_rules(RULES_EXAMPLE), &WorktreeGroups::default());
+        assert!(
+            g.groups.is_empty(),
+            "no groups of its own: {:?}",
+            g.groups.iter().map(|g| &g.name).collect::<Vec<_>>()
+        );
+
+        tab.save_group_rules("");
+        assert!(!file.exists(), "emptied: the file goes");
+        wait_for_rules(&mut tab, None);
+    }
 
     #[test]
     fn uncommit_toast_names_the_commit() {

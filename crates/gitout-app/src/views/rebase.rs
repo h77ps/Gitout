@@ -94,8 +94,7 @@ fn drop_target(n: usize, from: usize, over: usize, upper_half: bool) -> usize {
 /// Draws the editor in a window. Items are shown newest at the top, like the history.
 pub fn show(editor: &mut RebaseEditor, ctx: &egui::Context) -> EditorOutcome {
     let mut outcome = EditorOutcome::Open;
-    egui::Modal::new(egui::Id::unique("rebase_editor")).show(ctx, |ui: &mut Ui| {
-        ui.set_width(720.0);
+    theme::modal(ctx, egui::Id::unique("rebase_editor"), 720.0, |ui: &mut Ui| {
         ui.heading("Interactive rebase");
         let base = editor.base.as_deref().map(|b| if b.len() == 40 { &b[..7] } else { b }).unwrap_or("root");
         ui.weak(format!("Rewriting {} commit(s) on top of {base}. Newest commit is at the top.", editor.items.len()));
@@ -104,29 +103,44 @@ pub fn show(editor: &mut RebaseEditor, ctx: &egui::Context) -> EditorOutcome {
         let mut mv: Option<(usize, bool)> = None;
         let mut drop: Option<usize> = None;
         let mut drop_from = 0;
-        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+        // the list scrolls when the editor would not fit the window
+        theme::dialog_body(ui, |ui| {
             for idx in (0..n).rev() {
                 let item = &mut editor.items[idx];
                 let row = ui.horizontal(|ui| {
                     let handle = ui
-                        .add(egui::Label::new(RichText::new(egui_phosphor::regular::DOTS_SIX_VERTICAL).weak()).sense(egui::Sense::drag()))
+                        .add(
+                            egui::Label::new(RichText::new(egui_phosphor::regular::DOTS_SIX_VERTICAL).weak())
+                                .sense(egui::Sense::drag()),
+                        )
                         .on_hover_cursor(egui::CursorIcon::Grab)
                         .on_hover_text("Drag to reorder");
                     if handle.drag_started() {
                         handle.dnd_set_drag_payload(DraggedTodo(idx));
                     }
                     // "up" in the list = newer = later in git's order
-                    if ui.add_enabled(idx + 1 < n, egui::Button::new(egui_phosphor::regular::CARET_UP).small()).on_hover_text("Move up (later)").clicked() {
+                    if ui
+                        .add_enabled(idx + 1 < n, egui::Button::new(egui_phosphor::regular::CARET_UP).small())
+                        .on_hover_text("Move up (later)")
+                        .clicked()
+                    {
                         mv = Some((idx, false));
                     }
-                    if ui.add_enabled(idx > 0, egui::Button::new(egui_phosphor::regular::CARET_DOWN).small()).on_hover_text("Move down (earlier)").clicked() {
+                    if ui
+                        .add_enabled(idx > 0, egui::Button::new(egui_phosphor::regular::CARET_DOWN).small())
+                        .on_hover_text("Move down (earlier)")
+                        .clicked()
+                    {
                         mv = Some((idx, true));
                     }
-                    egui::ComboBox::from_id_salt(("todo_action", idx)).width(80.0).selected_text(item.action.as_str()).show_ui(ui, |ui| {
-                        for a in TodoAction::ALL {
-                            ui.selectable_value(&mut item.action, a, a.as_str());
-                        }
-                    });
+                    egui::ComboBox::from_id_salt(("todo_action", idx))
+                        .width(80.0)
+                        .selected_text(item.action.as_str())
+                        .show_ui(ui, |ui| {
+                            for a in TodoAction::ALL {
+                                ui.selectable_value(&mut item.action, a, a.as_str());
+                            }
+                        });
                     ui.monospace(&item.commit[..7.min(item.commit.len())]);
                     let mut text = RichText::new(&item.summary);
                     if item.action == TodoAction::Drop {
@@ -134,7 +148,11 @@ pub fn show(editor: &mut RebaseEditor, ctx: &egui::Context) -> EditorOutcome {
                     }
                     ui.add(egui::Label::new(text).truncate());
                     if matches!(item.action, TodoAction::Reword | TodoAction::Squash | TodoAction::Fixup) {
-                        let label = if item.message.is_some() { concat!("\u{E3B4}", "  message*") } else { concat!("\u{E3B4}", "  message") };
+                        let label = if item.message.is_some() {
+                            concat!("\u{E3B4}", "  message*")
+                        } else {
+                            concat!("\u{E3B4}", "  message")
+                        };
                         if ui.small_button(label).clicked() {
                             if item.message.is_none() {
                                 item.message = Some(item.summary.clone());
@@ -150,7 +168,11 @@ pub fn show(editor: &mut RebaseEditor, ctx: &egui::Context) -> EditorOutcome {
                 {
                     let upper = pos.y < r.rect.center().y;
                     let y = if upper { r.rect.top() } else { r.rect.bottom() };
-                    ui.painter().hline(r.rect.x_range(), y, egui::Stroke::new(2.0, ui.visuals().selection.stroke.color));
+                    ui.painter().hline(
+                        r.rect.x_range(),
+                        y,
+                        egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                    );
                 }
                 if let Some(p) = r.dnd_release_payload::<DraggedTodo>()
                     && let Some(pos) = ui.ctx().pointer_interact_pos()
@@ -161,7 +183,12 @@ pub fn show(editor: &mut RebaseEditor, ctx: &egui::Context) -> EditorOutcome {
                 if editor.editing == Some(idx) {
                     let item = &mut editor.items[idx];
                     let msg = item.message.get_or_insert_with(String::new);
-                    ui.add(egui::TextEdit::multiline(msg).desired_rows(3).desired_width(f32::INFINITY).hint_text("New commit message"));
+                    ui.add(
+                        egui::TextEdit::multiline(msg)
+                            .desired_rows(3)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("New commit message"),
+                    );
                     if item.action == TodoAction::Reword && msg.trim().is_empty() {
                         ui.colored_label(theme::WARNING, "Empty message: the original message is kept.");
                     }
@@ -206,6 +233,16 @@ mod tests {
                 message: None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_editor_fits_in_small_windows() {
+        for (size, scale) in [((1280.0, 720.0), 1.15), ((800.0, 480.0), 1.0), ((640.0, 400.0), 1.5)] {
+            let mut e = RebaseEditor::new(None, items(60));
+            crate::dialogs::tests::assert_fits("rebase", size.into(), scale, &["Cancel"], |ctx| {
+                show(&mut e, ctx);
+            });
+        }
     }
 
     #[test]

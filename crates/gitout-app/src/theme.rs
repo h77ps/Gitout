@@ -318,6 +318,68 @@ pub fn toggle_button<'a>(icon: &str, label: &str, on: bool) -> egui::Button<'a> 
     tool_button(icon, label).selected(on).frame_when_inactive(on)
 }
 
+/// Space kept between a dialog and the edges of the window.
+pub const DIALOG_MARGIN: f32 = 12.0;
+
+/// The most room a dialog's content may take: the window, less [`DIALOG_MARGIN`] all round and the dialog's
+/// own frame.
+pub fn dialog_room(ctx: &egui::Context) -> egui::Vec2 {
+    let frame = egui::Frame::popup(&ctx.global_style()).total_margin().sum();
+    (ctx.content_rect().size() - egui::Vec2::splat(2.0 * DIALOG_MARGIN) - frame).max(egui::vec2(160.0, 100.0))
+}
+
+fn after_body_id(ui: &egui::Ui) -> egui::Id {
+    ui.scope_id().with("dialog_after_body")
+}
+
+fn body_end_id(ui: &egui::Ui) -> egui::Id {
+    ui.scope_id().with("dialog_body_end")
+}
+
+/// A modal dialog that never outgrows the window: `width` wide (less in a narrow window), and no taller than
+/// the window. Put what may be tall in [`dialog_body`]: it scrolls, so what comes after it (the buttons) stays
+/// in view.
+pub fn modal<T>(
+    ctx: &egui::Context,
+    id: egui::Id,
+    width: f32,
+    content: impl FnOnce(&mut egui::Ui) -> T,
+) -> egui::ModalResponse<T> {
+    let room = dialog_room(ctx);
+    egui::Modal::new(id).show(ctx, |ui| {
+        ui.set_width(width.min(room.x));
+        ui.set_max_height(room.y);
+        let inner = content(ui);
+        // how much came after the body, for the next frame's body height
+        if let Some(end) = ui.data(|d| d.get_temp::<f32>(body_end_id(ui))) {
+            let after = (ui.min_rect().bottom() - end).max(0.0);
+            ui.data_mut(|d| d.insert_temp(after_body_id(ui), after));
+        }
+        inner
+    })
+}
+
+/// The part of a [`modal`] that scrolls when the dialog would not fit the window: as tall as its content, or
+/// as tall as there is room for, with what comes after it.
+pub fn dialog_body<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let after = ui.data(|d| d.get_temp::<f32>(after_body_id(ui))).unwrap_or(48.0);
+    let max = (ui.max_rect().bottom() - ui.cursor().top() - after).max(60.0);
+    let r = egui::ScrollArea::vertical()
+        .id_salt("dialog_body")
+        .max_height(max)
+        .auto_shrink([false, true])
+        .show(ui, add)
+        .inner;
+    let end = ui.min_rect().bottom();
+    ui.data_mut(|d| d.insert_temp(body_end_id(ui), end));
+    r
+}
+
+/// A window (Settings, About…) that never outgrows the app's window: its content scrolls instead.
+pub fn fit_window<'a>(window: egui::Window<'a>, ctx: &egui::Context) -> egui::Window<'a> {
+    window.max_size(dialog_room(ctx)).vscroll(true).constrain(true)
+}
+
 /// Frame for the toolbar and tab strip.
 pub fn toolbar_frame(ui: &egui::Ui) -> egui::Frame {
     let p = palette(ui.visuals().dark_mode);
@@ -361,6 +423,30 @@ mod tests {
         assert_eq!(filled_rects(tool_button("x", "Fetch")), 0);
         // the history filters used this, which showed no difference between on and off
         assert_eq!(filled_rects(tool_button("x", "HEAD only").selected(true)), 0);
+    }
+
+    #[test]
+    fn windows_fit_in_small_windows() {
+        for (size, scale) in [((800.0, 480.0), 1.0), ((1280.0, 720.0), 1.5), ((420.0, 360.0), 1.0)] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(scale);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::from(size) / scale);
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut rect = egui::Rect::NOTHING;
+            for _ in 0..4 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    let w = fit_window(egui::Window::new("Tall").resizable(false), ui.ctx()).show(ui.ctx(), |ui| {
+                        ui.label("x".repeat(400));
+                        for i in 0..100 {
+                            ui.label(format!("line {i}"));
+                        }
+                    });
+                    rect = w.unwrap().response.rect;
+                });
+                out.textures_delta.clear();
+            }
+            assert!(screen.contains_rect(rect), "{size:?} at {scale}: window {rect:?} in {screen:?}");
+        }
     }
 
     #[test]
