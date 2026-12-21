@@ -39,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # to read CI's result for the commit being released
+      actions: read
     outputs:
       # the tag to build and publish; empty when only building
       tag: ${{ steps.tag.outputs.tag }}
@@ -55,10 +57,30 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && (inputs.version != '' || inputs.release != 'build only')
         with:
           components: rustfmt, clippy
+      # Clippy and the tests take most of this job. When CI already passed on the commit being released,
+      # they are skipped; otherwise (CI failed, still running, or never ran) they run here as before.
+      - name: Did CI pass on this commit?
+        id: ci
+        if: github.event_name == 'workflow_dispatch' && (inputs.version != '' || inputs.release != 'build only')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          conclusion=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$sha" \
+            --json status,conclusion --jq '[.[] | select(.status == "completed")][0].conclusion // ""')
+          echo "CI on $sha: ${conclusion:-no finished run}"
+          if [ "$conclusion" = success ]; then
+            echo "skip=--skip-checks" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::CI has not passed on $sha (${conclusion:-no finished run}): running clippy and the tests here"
+          fi
+      - uses: Swatinem/rust-cache@v2
+        if: github.event_name == 'workflow_dispatch' && (inputs.version != '' || inputs.release != 'build only') && steps.ci.outputs.skip == ''
       - name: Bump the version, check, commit and tag
         if: github.event_name == 'workflow_dispatch' && (inputs.version != '' || inputs.release != 'build only')
         env:
           BUMP: ${{ inputs.version != '' && inputs.version || inputs.release }}
+          SKIP: ${{ steps.ci.outputs.skip }}
         run: |
           if [ "$GITHUB_REF" != "refs/heads/master" ]; then
             echo "::error::Release from master (this run is on $GITHUB_REF_NAME)"
@@ -67,7 +89,7 @@ jobs:
           git config --global user.name "${{ github.actor }}"
           git config --global user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
           git config --global init.defaultBranch main
-          scripts/make-release.sh "$BUMP" --no-archives
+          scripts/make-release.sh "$BUMP" --no-archives $SKIP
           git push origin HEAD:master "$(git describe --tags --exact-match)"
       - name: Decide what to build
         id: tag
@@ -102,6 +124,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-gnu
+      # Caches are kept per branch: runs from Actions > Run workflow (on master) reuse each other's, a pushed
+      # tag can only use master's.
+      - uses: Swatinem/rust-cache@v2
       - name: Install build dependencies
         # GTK and friends for the Linux build; MinGW cross-compiles the Windows build, as locally.
         run: |
@@ -141,6 +166,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
       - name: Build the universal app
         run: scripts/release-macos.sh
       - uses: actions/upload-artifact@v4

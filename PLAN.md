@@ -48,6 +48,12 @@ commit, run the local gates:
    no other run). "build only" makes the archives as run artifacts and publishes nothing. v0.10.0 was the first
    tag pushed with the workflow; the Run workflow release is not yet tried on GitHub (branch protection on
    master would block its push).
+   **Speed (2026-12-21):** a release took ~25 min: ~10 for "Version and tag" (clippy + tests from scratch),
+   no build cache in any job, the macOS universal build (two targets) and waiting for a Mac runner. Now
+   "Version and tag" asks `gh run list` for CI's result on the commit and passes `make-release.sh
+   --skip-checks` when it passed (otherwise the checks run as before), and the build jobs use
+   `Swatinem/rust-cache` (caches are per branch: Run workflow runs on master reuse them, a pushed tag only
+   gets master's). Not yet tried on GitHub.
 
 ## Context
 The goal is a native desktop Git client for Windows, Linux and macOS. It should cover a developer's everyday

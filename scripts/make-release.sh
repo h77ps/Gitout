@@ -3,11 +3,13 @@
 # verifies them, then commits and tags.
 #
 # Usage: scripts/make-release.sh [minor|patch|major|X.Y.Z] [--dry-run] [--allow-empty] [--no-archives]
+#                                [--skip-checks]
 #   minor (the default), patch, major   bump that part of the current version
 #   X.Y.Z                               use exactly this version
 #   --dry-run                           check and show what would happen; change nothing
 #   --allow-empty                       release even if nothing was committed since the last tag
 #   --no-archives                       skip building dist/ (the GitHub release workflow builds them)
+#   --skip-checks                       skip clippy and the tests (CI passed on this commit already)
 #
 # The working tree must be clean. If a check or the build fails, nothing is committed or tagged;
 # the version bump is left in the working tree (undo it with: git checkout -- .).
@@ -17,7 +19,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -25,11 +27,13 @@ bump=minor
 dry_run=
 allow_empty=
 archives_too=1
+checks=1
 for arg in "$@"; do
     case $arg in
         --dry-run) dry_run=1 ;;
         --allow-empty) allow_empty=1 ;;
         --no-archives) archives_too= ;;
+        --skip-checks) checks= ;;
         -h | --help) usage ;;
         major | minor | patch) bump=$arg ;;
         [0-9]*.[0-9]*.[0-9]*) bump=$arg ;;
@@ -101,8 +105,12 @@ fi
 # --- the same checks as before every commit ---
 step "Format, lints, tests"
 cargo fmt --check
-cargo clippy --workspace --all-targets --quiet -- -D warnings
-cargo test --workspace --quiet
+if [ -n "$checks" ]; then
+    cargo clippy --workspace --all-targets --quiet -- -D warnings
+    cargo test --workspace --quiet
+else
+    echo "Skipping clippy and the tests (--skip-checks: CI passed on this commit)"
+fi
 
 # --- archives ---
 archives=()
