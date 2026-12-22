@@ -10,8 +10,9 @@ use crate::change_groups::GroupEdit;
 use crate::tab::Action;
 use crate::theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WorktreeMode {
+    #[default]
     NewBranch,
     Existing,
     Detached,
@@ -732,6 +733,13 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
     None
 }
 
+/// Keeps what a submitted dialog chose that the next one should start with: the Add worktree mode.
+pub fn remember_choices(dialog: &Dialog, settings: &mut crate::settings::Settings) {
+    if let Dialog::AddWorktree { mode, .. } = dialog {
+        settings.worktree_mode = *mode;
+    }
+}
+
 /// Branches offered for a new worktree: local ones not checked out here, and remote ones.
 fn worktree_branch_choices(snapshot: Option<&RepoSnapshot>) -> (Vec<String>, Vec<String>) {
     let Some(s) = snapshot else { return Default::default() };
@@ -747,6 +755,7 @@ fn short_target(t: &str) -> &str {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::settings::Settings;
 
     #[test]
     fn new_group_shows_its_tab_like_a_new_repository_tab() {
@@ -824,6 +833,24 @@ pub(crate) mod tests {
         let d =
             Dialog::CreateTag { target: "HEAD".into(), label: String::new(), name: "v1".into(), message: "  ".into() };
         assert_eq!(op(&d), Op::CreateTag { name: "v1".into(), target: "HEAD".into(), message: None });
+    }
+
+    #[test]
+    fn the_worktree_mode_used_is_remembered() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.worktree_mode, WorktreeMode::NewBranch, "new branch the first time");
+        let d = |mode| Dialog::AddWorktree { path: "/tmp/wt".into(), mode, branch: "b".into(), start: String::new() };
+        remember_choices(&d(WorktreeMode::Existing), &mut settings);
+        assert_eq!(settings.worktree_mode, WorktreeMode::Existing);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(back.worktree_mode, WorktreeMode::Existing, "kept across restarts");
+        remember_choices(
+            &Dialog::Stash { message: String::new(), include_untracked: false, keep_index: false },
+            &mut settings,
+        );
+        assert_eq!(settings.worktree_mode, WorktreeMode::Existing, "other dialogs leave it");
+        remember_choices(&d(WorktreeMode::NewBranch), &mut settings);
+        assert_eq!(settings.worktree_mode, WorktreeMode::NewBranch);
     }
 
     #[test]

@@ -172,7 +172,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &m
         remotes(ui, &mut fold, snap, &filter, actions);
         tags(ui, &mut fold, snap, &filter, actions);
         stashes(ui, &mut fold, snap, &filter, actions);
-        worktrees(ui, &mut fold, snap, &filter, actions);
+        worktrees(ui, &mut fold, snap, &filter, settings.worktree_mode, actions);
         submodules(ui, &mut fold, snap, &filter, actions);
     });
     tab.sidebar_any_open = fold.any_open;
@@ -660,7 +660,14 @@ fn stashes(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, acti
     }
 }
 
-fn worktrees(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, actions: &mut Vec<Action>) {
+fn worktrees(
+    ui: &mut Ui,
+    fold: &mut Fold,
+    snap: &RepoSnapshot,
+    filter: &str,
+    mode: WorktreeMode,
+    actions: &mut Vec<Action>,
+) {
     let default_path = snap
         .workdir
         .parent()
@@ -674,12 +681,7 @@ fn worktrees(ui: &mut Ui, fold: &mut Fold, snap: &RepoSnapshot, filter: &str, ac
         .unwrap_or_default();
     let add = (
         "Add worktree",
-        Action::Dialog(Dialog::AddWorktree {
-            path: default_path,
-            mode: WorktreeMode::NewBranch,
-            branch: String::new(),
-            start: String::new(),
-        }),
+        Action::Dialog(Dialog::AddWorktree { path: default_path, mode, branch: String::new(), start: String::new() }),
     );
     if let Some(a) =
         section(ui, fold, "sb_worktrees", format!("Worktrees  {}", snap.worktrees.len()), Some(add), |ui| {

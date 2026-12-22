@@ -1166,7 +1166,9 @@ impl eframe::App for GitoutApp {
                     DialogOutcome::Open => {}
                     DialogOutcome::Cancel => tab.dialog = None,
                     DialogOutcome::Submit(mut a) => {
-                        tab.dialog = None;
+                        if let Some(d) = tab.dialog.take() {
+                            dialogs::remember_choices(&d, &mut self.settings);
+                        }
                         crate::change_groups::apply_edits(&mut a, &mut self.settings, &tab.workdir());
                         tab.apply(a, &ctx, &settings);
                     }

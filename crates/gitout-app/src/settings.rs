@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::change_groups::WorktreeGroups;
+use crate::dialogs::WorktreeMode;
 use crate::worker::Options;
 
 pub const MAX_RECENT: usize = 15;
@@ -57,6 +58,8 @@ pub struct Settings {
     pub group_names: Vec<String>,
     /// Change groups made in the app, keyed by worktree path.
     pub worktree_groups: BTreeMap<String, WorktreeGroups>,
+    /// How the last worktree was added (new branch, existing branch, detached); the dialog starts there.
+    pub worktree_mode: WorktreeMode,
 }
 
 /// What double-clicking a file in the Changes lists does.
@@ -143,6 +146,7 @@ impl Default for Settings {
             change_groups: false,
             group_names: Vec::new(),
             worktree_groups: BTreeMap::new(),
+            worktree_mode: WorktreeMode::default(),
         }
     }
 }

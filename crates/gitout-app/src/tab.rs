@@ -593,6 +593,10 @@ impl RepoTab {
                                 self.view = m.back;
                             }
                         }
+                        if let Op::AddWorktree { path, .. } = &op {
+                            // git takes a relative path from the working folder
+                            self.open_requests.push(self.workdir().join(path));
+                        }
                         if let Op::Squash { commits, .. } = &op {
                             self.toasts.push(Toast::success(format!("Squashed {} commits into one", commits.len())));
                             self.picked.clear();
@@ -1126,6 +1130,48 @@ mod tests {
         assert!(last.text.contains("gone.txt"), "{}", last.text);
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(!out.exists());
+    }
+
+    #[test]
+    fn a_new_worktree_is_opened_once_it_is_made() {
+        use gitout_core::model::WorktreeKind;
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let ctx = egui::Context::default();
+        let mut tab = crate::views::repo::tests::tab_on_repo(&repo, &ctx);
+        let settings = Settings::default();
+        // a path relative to the repository, as git takes it
+        let op = Op::AddWorktree {
+            path: "../repo-wt".into(),
+            kind: WorktreeKind::NewBranch { name: "wt".into(), start: None },
+        };
+        tab.apply(vec![Action::Run(op)], &ctx, &settings);
+        let start = std::time::Instant::now();
+        while tab.open_requests.is_empty() {
+            assert!(
+                start.elapsed().as_secs() < 20,
+                "not opened; toasts: {:?}",
+                tab.toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            tab.poll();
+        }
+        let opened = tab.open_requests[0].canonicalize().unwrap();
+        assert_eq!(opened, dir.path().join("repo-wt").canonicalize().unwrap());
+
+        // a worktree that cannot be made is not opened
+        tab.open_requests.clear();
+        let op = Op::AddWorktree { path: "../repo-wt".into(), kind: WorktreeKind::Existing { branch: "wt".into() } };
+        tab.apply(vec![Action::Run(op)], &ctx, &settings);
+        let before = tab.toasts.len();
+        let start = std::time::Instant::now();
+        while tab.toasts.len() == before {
+            assert!(start.elapsed().as_secs() < 20, "no error");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            tab.poll();
+        }
+        assert!(tab.open_requests.is_empty());
     }
 
     #[test]

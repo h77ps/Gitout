@@ -5,7 +5,7 @@ use egui_phosphor::regular as icon;
 use gitout_core::Op;
 use gitout_core::model::{PushForce, RepoState};
 
-use crate::dialogs::{Dialog, WorktreeMode};
+use crate::dialogs::Dialog;
 use crate::settings::Settings;
 use crate::tab::{Action, RepoTab, View};
 use crate::theme;
@@ -250,7 +250,7 @@ fn toolbar_buttons(
             .unwrap_or_default();
         actions.push(Action::Dialog(Dialog::AddWorktree {
             path: p,
-            mode: WorktreeMode::NewBranch,
+            mode: settings.worktree_mode,
             branch: String::new(),
             start: String::new(),
         }));
