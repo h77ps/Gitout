@@ -164,7 +164,7 @@ fn toolbar_buttons(
         actions.push(Action::Run(Op::Fetch { remote: None, prune: settings.fetch_prune }));
     }
     let pull = ui.add_enabled(has_remote, tb(compact, icon::ARROW_LINE_DOWN, "Pull")).on_hover_text(format!(
-        "Pull with {} (change it in Settings; right-click for the other)",
+        "Pull with {} (change it in Settings → Fetch and pull; right-click for the other)",
         settings.pull_mode.label().to_lowercase()
     ));
     if pull.clicked() {

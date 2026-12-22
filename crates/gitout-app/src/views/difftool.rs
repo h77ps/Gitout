@@ -149,7 +149,9 @@ fn toolbar(ui: &mut Ui, st: &mut DiffToolState, actions: &mut Vec<Action>) {
             if st.external
                 && ui
                     .add(theme::tool_button(icon::ARROW_SQUARE_OUT, "External tool"))
-                    .on_hover_text("Open this file in the external diff tool set in Settings or git config")
+                    .on_hover_text(
+                        "Open this file in the external diff tool set in Settings (Editor and tools) or git config",
+                    )
                     .clicked()
             {
                 actions.push(Action::ExternalDiffTool { target: st.target.clone(), path: st.path.clone() });

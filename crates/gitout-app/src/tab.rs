@@ -909,7 +909,7 @@ impl RepoTab {
                 kind: ToastKind::Error,
                 text: format!("Could not open the editor: {e}"),
                 details: Some(format!(
-                    "Command: {cmd}\n{e}\n\nSet the editor command in View → Settings. Use a full path if the \
+                    "Command: {cmd}\n{e}\n\nSet the editor command in View → Settings → Editor and tools. Use a full path if the \
                      program is not on PATH, and {{path}} to choose where the folder or file goes."
                 )),
                 undo: None,

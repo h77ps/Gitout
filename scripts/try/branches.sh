@@ -34,7 +34,7 @@ Try:
     remote-only-feature) into the field, or pick from the dropdown; it becomes a local tracking
     branch in the new worktree. Open the worktree in a new tab from the sidebar.
   - The toolbar's editor button (Ctrl+Shift+E) opens the repo in VS Code, or the editor set in
-    Settings → Editor / IDE.
+    Settings → Editor and tools → Editor / IDE.
   - Commands (toolbar, or Ctrl+`): every git command Gitout ran, with output.
   - Make the window narrow: toolbar labels collapse to icons instead of overlapping the branch.
 EOF2

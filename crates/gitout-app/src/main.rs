@@ -12,6 +12,7 @@ mod logging;
 mod merge_state;
 mod migrate;
 mod settings;
+mod settings_ui;
 mod standalone;
 mod tab;
 mod tab_order;

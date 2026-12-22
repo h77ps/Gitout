@@ -18,6 +18,18 @@ pub enum WorktreeMode {
     Detached,
 }
 
+impl WorktreeMode {
+    pub const ALL: [WorktreeMode; 3] = [WorktreeMode::NewBranch, WorktreeMode::Existing, WorktreeMode::Detached];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WorktreeMode::NewBranch => "New branch",
+            WorktreeMode::Existing => "Existing branch",
+            WorktreeMode::Detached => "Detached",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Dialog {
     Confirm {
@@ -534,9 +546,9 @@ fn body(dialog: &mut Dialog, ui: &mut Ui, snapshot: Option<&RepoSnapshot>) -> Op
             });
             ui.add(egui::TextEdit::singleline(path).desired_width(f32::INFINITY).hint_text("/path/to/new/worktree"));
             ui.horizontal(|ui| {
-                ui.radio_value(mode, WorktreeMode::NewBranch, "New branch");
-                ui.radio_value(mode, WorktreeMode::Existing, "Existing branch");
-                ui.radio_value(mode, WorktreeMode::Detached, "Detached");
+                for m in WorktreeMode::ALL {
+                    ui.radio_value(mode, m, m.label());
+                }
             });
             match mode {
                 WorktreeMode::NewBranch => {

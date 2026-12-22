@@ -50,6 +50,7 @@ pub struct GitoutApp {
     global: Option<GlobalDialog>,
     clone_job: Option<CloneJob>,
     show_settings: bool,
+    settings_page: crate::settings_ui::Page,
     show_about: bool,
     /// Asking whether to move git's difftool/mergetool registration from Oxigit to Gitout.
     old_tools_prompt: bool,
@@ -79,6 +80,7 @@ impl GitoutApp {
             global: None,
             clone_job: None,
             show_settings: false,
+            settings_page: crate::settings_ui::Page::default(),
             show_about: false,
             old_tools_prompt: false,
             close_prompt: None,
@@ -136,7 +138,11 @@ impl GitoutApp {
                 if ui.add(theme::primary_button(ui, "Switch to Gitout")).clicked() {
                     answer = Some(true);
                 }
-                if ui.button("Not now").on_hover_text("You can register it later in Settings").clicked() {
+                if ui
+                    .button("Not now")
+                    .on_hover_text("You can register it later in Settings → Editor and tools")
+                    .clicked()
+                {
                     answer = Some(false);
                 }
             });
@@ -870,143 +876,24 @@ impl GitoutApp {
         let before = self.settings.clone();
         let mut open = true;
         let window = egui::Window::new("Settings").open(&mut open).resizable(false).collapsible(false);
+        let mut requests = Vec::new();
         theme::fit_window(window, ctx).show(ctx, |ui| {
-            egui::Grid::new("settings_grid").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                ui.label("Theme");
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.settings.dark, true, "Dark");
-                    ui.radio_value(&mut self.settings.dark, false, "Light");
-                });
-                ui.end_row();
-                ui.label("UI scale");
-                // applied when the drag ends: rescaling while dragging moves the slider under the pointer
-                let id = egui::Id::unique("settings_zoom_edit");
-                let mut zoom: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(self.settings.zoom);
-                let r = ui.add(egui::Slider::new(&mut zoom, 0.6..=2.5).step_by(0.05));
-                if r.dragged() {
-                    ui.data_mut(|d| d.insert_temp(id, zoom));
-                } else {
-                    if r.drag_stopped() || r.changed() {
-                        self.settings.zoom = zoom;
-                    }
-                    ui.data_mut(|d| d.remove::<f32>(id));
-                }
-                ui.end_row();
-                ui.label("Diff context lines");
-                ui.add(egui::Slider::new(&mut self.settings.context_lines, 0..=20));
-                ui.end_row();
-                ui.label("Syntax highlighting");
-                ui.checkbox(&mut self.settings.highlight, "");
-                ui.end_row();
-                ui.label("History limit");
-                ui.add(egui::DragValue::new(&mut self.settings.log_limit).range(100..=200_000).speed(100));
-                ui.end_row();
-                ui.label("Double-click a file in Changes");
-                egui::ComboBox::from_id_salt("file_double_click")
-                    .selected_text(self.settings.file_double_click.label())
-                    .show_ui(ui, |ui| {
-                        for m in crate::settings::FileDoubleClick::ALL {
-                            ui.selectable_value(&mut self.settings.file_double_click, m, m.label());
-                        }
-                    });
-                ui.end_row();
-                ui.label("Closing a worktree's tab");
-                egui::ComboBox::from_id_salt("close_worktree")
-                    .selected_text(self.settings.close_worktree.label())
-                    .show_ui(ui, |ui| {
-                        for m in crate::close_worktree::CloseWorktree::ALL {
-                            ui.selectable_value(&mut self.settings.close_worktree, m, m.label());
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Closing the tab of a linked worktree can remove the worktree too (its branch stays). \
-                         Ask, or the answer you told it to remember; a worktree with changes always asks.",
-                    );
-                ui.end_row();
-                ui.label("Change groups");
-                ui.checkbox(&mut self.settings.change_groups, "").on_hover_text(
-                    "Sort changes into named groups (by hand or by path rules) and commit one group at a time",
-                );
-                ui.end_row();
-                ui.label("Pull");
-                egui::ComboBox::from_id_salt("pull_mode")
-                    .selected_text(self.settings.pull_mode.label())
-                    .show_ui(ui, |ui| {
-                        for m in crate::settings::PullMode::ALL {
-                            ui.selectable_value(&mut self.settings.pull_mode, m, m.label());
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "How the Pull button brings in new commits: Rebase replays your local commits on top \
-                         (git pull --rebase), Merge makes a merge commit when both sides have commits \
-                         (git pull --no-rebase). Right-click Pull for the other one.",
-                    );
-                ui.end_row();
-                ui.label("Prune on fetch");
-                ui.checkbox(&mut self.settings.fetch_prune, "");
-                ui.end_row();
-                ui.label("Diff tool");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.settings.diff_tool)
-                        .hint_text("from git config (diff.tool)")
-                        .desired_width(200.0),
-                )
-                .on_hover_text(
-                    "A git difftool name, e.g. meld, kdiff3, vscode, bc. Leave empty to use git's diff.tool.",
-                );
-                ui.end_row();
-                ui.label("Editor / IDE");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.settings.editor)
-                        .hint_text(crate::editor::DEFAULT)
-                        .desired_width(200.0),
-                )
-                .on_hover_text(
-                    "Command that opens a folder or a file, e.g. code, zed, idea, subl, or a full path. Used by \
-                     Open in editor (the toolbar, and right-click on a file). The folder or file is added at \
-                     the end, or where you write {path}. Leave empty for VS Code.",
-                );
-                ui.end_row();
-                ui.label("Merge tool");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.settings.merge_tool)
-                        .hint_text("from git config (merge.tool)")
-                        .desired_width(200.0),
-                )
-                .on_hover_text(
-                    "A git mergetool name, e.g. meld, kdiff3, vscode, bc. Leave empty to use git's merge.tool.",
-                );
-                ui.end_row();
-                ui.label("Git from a terminal");
-                if ui
-                    .button("Use Gitout as git's diff and merge tool…")
-                    .on_hover_text("Lets `git difftool` and `git mergetool` open Gitout's own tools")
-                    .clicked()
-                {
+            crate::settings_ui::show(ui, &mut self.settings_page, &mut self.settings, &mut requests);
+        });
+        for r in requests {
+            match r {
+                crate::settings_ui::Request::RegisterTools => {
                     self.global = Some(GlobalDialog::RegisterTools { make_default: true });
                 }
-                ui.end_row();
-                if let Some(dir) = crate::logging::dir() {
-                    ui.label("Log file");
-                    let file = dir.join(crate::logging::FILE_NAME);
-                    if ui
-                        .button("Show log folder")
-                        .on_hover_text(format!(
-                            "{}\n\nAt most {} MB: when it is full, its oldest half is dropped.",
-                            file.display(),
-                            crate::logging::MAX_BYTES / (1024 * 1024),
-                        ))
-                        .clicked()
+                crate::settings_ui::Request::OpenLogFolder => {
+                    if let Some(dir) = crate::logging::dir()
                         && let Err(e) = crate::util::open_folder(&dir)
                     {
                         self.error_window = Some(format!("Cannot open {}: {e}", dir.display()));
                     }
-                    ui.end_row();
                 }
-            });
-        });
+            }
+        }
         self.show_settings = open;
         if before.worker_options() != self.settings.worker_options() {
             self.broadcast_options();

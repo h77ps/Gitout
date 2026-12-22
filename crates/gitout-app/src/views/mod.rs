@@ -15,7 +15,11 @@ pub mod text_select;
 /// "Open in editor" for the right-click menu of a file or folder; `path` is relative to the
 /// working folder.
 pub fn open_in_editor_item(ui: &mut egui::Ui, path: &str, actions: &mut Vec<crate::tab::Action>) {
-    if ui.button("Open in editor").on_hover_text("With the Editor / IDE command set in View → Settings").clicked() {
+    if ui
+        .button("Open in editor")
+        .on_hover_text("With the Editor / IDE command set in View → Settings → Editor and tools")
+        .clicked()
+    {
         actions.push(crate::tab::Action::OpenFileInEditor(path.to_string()));
         ui.close();
     }

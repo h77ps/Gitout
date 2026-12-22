@@ -1,5 +1,5 @@
 //! Closing the tab of a linked worktree: ask whether to remove the worktree too, unless the
-//! user said to remember the answer (Settings > Closing a worktree's tab undoes that).
+//! user said to remember the answer (Settings → Worktrees → Closing a worktree's tab undoes that).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -136,7 +136,7 @@ pub fn prompt_ui(ctx: &egui::Context, p: &mut Prompt) -> Option<Answer> {
             }
             ui.add_space(6.0);
             ui.checkbox(&mut p.remember, "Remember my choice")
-                .on_hover_text("Change it later in View → Settings → Closing a worktree's tab");
+                .on_hover_text("Change it later in View → Settings → Worktrees");
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {

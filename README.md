@@ -12,7 +12,7 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 - Open, clone or init repositories, each in its own tab (pin tabs, drag to reorder); live refresh when the
   repository changes on disk, including from a terminal
 - Changes as a list or a folder tree; stage, unstage and discard by file, hunk or single line
-- **Change groups** (optional, View → Settings): a tab per group of changes, such as "Front end", "Back end"
+- **Change groups** (optional, View → Settings → Changes): a tab per group of changes, such as "Front end", "Back end"
   and "DB", next to a "Changes" tab with everything. Put files in a group by hand (pick several and drag them
   onto its tab, or + to make a group from them) or by path rules in a `.gitout-groups` file you can commit
   and share (the Rules button at the right of the tabs edits it; a new file starts as a commented template). On a group's tab, Commit commits all its changes, staged or not, and leaves the rest as it is.
@@ -52,14 +52,14 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 **Remotes and more**
 - Fetch, pull (rebase by default, or merge: a setting, and right-click Pull for the other) and push, with force-with-lease or force offered when a push is refused; a
   credentials prompt for HTTPS and SSH
-- A log file, `gitout.log`, never larger than 10 MB (Settings > Log file > Show log folder).
+- A log file, `gitout.log`, never larger than 10 MB (Settings → Log file → Show log folder).
 - Stashes (with message, untracked files, keep index), tags (lightweight and annotated), remotes, worktrees
   (add, remove, lock, prune, open in a tab; closing a worktree's tab offers to remove it) and submodules (add, remove, update, update to latest)
 - A built-in **terminal** in the repository's folder, with several tabs and your choice of shell
 - Built-in side-by-side diff and three-way merge tools, also usable as git's `difftool` and `mergetool`, or
   your own external tools
 - A panel listing every git command Gitout ran, with its output; open the folder, or any file (right-click
-  it), in your editor or IDE (set it in Settings)
+  it), in your editor or IDE (set it in Settings → Editor and tools)
 - Select text in any diff with the mouse and copy it (Ctrl+C, or right-click > Copy)
 - Dark and light themes, zoom
 

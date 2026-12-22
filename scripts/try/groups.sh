@@ -39,7 +39,7 @@ notes <<'EOF2'
 Changes in a front end (web/), a back end (server/) and the database (migrations/, db/), plus a
 README and notes.txt. The repository has a .gitout-groups file with rules for the three parts.
 
-First: View > Settings > "Change groups" on. (Off, the Changes view is exactly as before.)
+First: View > Settings > Changes > "Change groups" on. (Off, the Changes view is exactly as before.)
 
 Try:
   - Tabs above the lists: "Changes" (everything, as before, each file tagged with its group), then

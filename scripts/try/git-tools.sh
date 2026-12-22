@@ -20,7 +20,7 @@ shell inside app with the scratch git config ($GIT_CONFIG_GLOBAL), so registerin
 there does not change your real ~/.gitconfig.
 
 Try:
-  1. In Gitout: View → Settings… → "Use Gitout as git's diff and merge tool…".
+  1. In Gitout: View → Settings… → Editor and tools → "Use Gitout as git's diff and merge tool…".
      It shows the git config commands, then runs them on Register.
   2. In this shell:
        git mergetool --tool=gitout     (or plain \`git mergetool\` if you ticked "make it the default")
