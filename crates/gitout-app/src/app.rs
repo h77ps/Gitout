@@ -58,6 +58,12 @@ pub struct GitoutApp {
     last_error: Option<String>,
     /// Error text shown in the details window.
     error_window: Option<String>,
+    /// Asking whether to remove the worktree whose tab is being closed.
+    close_prompt: Option<crate::close_worktree::Prompt>,
+    /// Worktrees being removed in the background.
+    removals: Vec<crate::close_worktree::Removal>,
+    /// Tabs still to close (Close other tabs), each once no question is open.
+    close_queue: Vec<PathBuf>,
 }
 
 impl GitoutApp {
@@ -75,6 +81,9 @@ impl GitoutApp {
             show_settings: false,
             show_about: false,
             old_tools_prompt: false,
+            close_prompt: None,
+            removals: Vec::new(),
+            close_queue: Vec::new(),
             applied: None,
             last_error: None,
             error_window: None,
@@ -179,10 +188,86 @@ impl GitoutApp {
     }
 
     fn close_tab(&mut self, i: usize) {
+        use crate::close_worktree::{Plan, Prompt, plan};
         if self.is_pinned(i) {
             self.toast(Toast::info("This tab is pinned: unpin it to close it"));
             return;
         }
+        let Some(tab) = self.tabs.get(i) else { return };
+        match plan(self.settings.close_worktree, tab.snapshot.as_ref()) {
+            Plan::Close => self.drop_tab(i),
+            Plan::Remove(wt) => {
+                self.drop_tab(i);
+                self.removals.push(crate::close_worktree::remove(&wt.main, &wt.path, false));
+            }
+            Plan::Ask(wt) => {
+                self.active = i;
+                self.close_prompt = Some(Prompt { tab: tab.path.clone(), wt, remember: false });
+            }
+        }
+    }
+
+    /// Closes the queued tabs while nothing is being asked.
+    fn close_queued(&mut self) {
+        while self.close_prompt.is_none()
+            && let Some(p) = self.close_queue.pop()
+        {
+            let active = self.tabs.get(self.active).map(|t| t.path.clone());
+            if let Some(i) = self.tabs.iter().position(|t| t.path == p) {
+                self.close_tab(i);
+            }
+            if self.close_prompt.is_none() {
+                self.follow_active(active);
+            }
+        }
+    }
+
+    /// The answer to "Remove this worktree?".
+    fn close_prompt_ui(&mut self, ctx: &egui::Context) {
+        use crate::close_worktree::Answer;
+        let Some(p) = &mut self.close_prompt else { return };
+        let Some(answer) = crate::close_worktree::prompt_ui(ctx, p) else { return };
+        let Some(p) = self.close_prompt.take() else { return };
+        if p.remember
+            && let Some(s) = answer.remembered()
+        {
+            self.settings.close_worktree = s;
+        }
+        let Some(i) = self.tabs.iter().position(|t| t.path == p.tab) else { return };
+        match answer {
+            Answer::Remove { force } => {
+                self.drop_tab(i);
+                self.removals.push(crate::close_worktree::remove(&p.wt.main, &p.wt.path, force));
+            }
+            Answer::Keep => self.drop_tab(i),
+            // Cancel also stops closing the other tabs
+            Answer::Cancel => self.close_queue.clear(),
+        }
+    }
+
+    /// Reports worktree removals that have finished, and refreshes the tabs left.
+    fn poll_removals(&mut self) {
+        let mut done = Vec::new();
+        self.removals.retain(|rx| match rx.try_recv() {
+            Ok(r) => {
+                done.push(r);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        });
+        for (path, result) in done {
+            match result {
+                Ok(_) => self.toast(Toast::success(format!("Removed the worktree at {}", path.display()))),
+                Err(e) => self.toast(crate::tab::op_failed_toast(&format!("Remove worktree {}", path.display()), &e)),
+            }
+            for t in &self.tabs {
+                t.send(Request::Refresh);
+            }
+        }
+    }
+
+    fn drop_tab(&mut self, i: usize) {
         if i < self.tabs.len() {
             self.tabs.remove(i);
             if self.active >= self.tabs.len() {
@@ -552,8 +637,10 @@ impl GitoutApp {
         }
         if let Some(keep) = close_others {
             let keep_path = self.tabs[keep].path.clone();
-            let pinned = self.settings.pinned_tabs.clone();
-            self.tabs.retain(|t| t.path == keep_path || pinned.contains(&t.path));
+            let pinned = &self.settings.pinned_tabs;
+            // one at a time, so each worktree among them can ask about removing it
+            self.close_queue =
+                self.tabs.iter().map(|t| t.path.clone()).filter(|p| *p != keep_path && !pinned.contains(p)).collect();
             self.follow_active(Some(keep_path));
         }
     }
@@ -822,6 +909,20 @@ impl GitoutApp {
                             ui.selectable_value(&mut self.settings.file_double_click, m, m.label());
                         }
                     });
+                ui.end_row();
+                ui.label("Closing a worktree's tab");
+                egui::ComboBox::from_id_salt("close_worktree")
+                    .selected_text(self.settings.close_worktree.label())
+                    .show_ui(ui, |ui| {
+                        for m in crate::close_worktree::CloseWorktree::ALL {
+                            ui.selectable_value(&mut self.settings.close_worktree, m, m.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Closing the tab of a linked worktree can remove the worktree too (its branch stays). \
+                         Ask, or the answer you told it to remember; a worktree with changes always asks.",
+                    );
                 ui.end_row();
                 ui.label("Change groups");
                 ui.checkbox(&mut self.settings.change_groups, "").on_hover_text(
@@ -1114,6 +1215,10 @@ impl eframe::App for GitoutApp {
         let ctx = ui.ctx().clone();
         self.apply_style(&ctx);
         self.poll_clone(&ctx);
+        self.poll_removals();
+        if !self.removals.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         // Poll workers and collect cross-tab requests.
         let mut to_open = Vec::new();
         let mut toasts = Vec::new();
@@ -1191,6 +1296,8 @@ impl eframe::App for GitoutApp {
         self.toasts_ui(&ctx);
         self.error_window_ui(&ctx);
         self.old_tools_ui(&ctx);
+        self.close_prompt_ui(&ctx);
+        self.close_queued();
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

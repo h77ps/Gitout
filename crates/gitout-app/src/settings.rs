@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::change_groups::WorktreeGroups;
+use crate::close_worktree::CloseWorktree;
 use crate::dialogs::WorktreeMode;
 use crate::worker::Options;
 
@@ -60,6 +61,8 @@ pub struct Settings {
     pub worktree_groups: BTreeMap<String, WorktreeGroups>,
     /// How the last worktree was added (new branch, existing branch, detached); the dialog starts there.
     pub worktree_mode: WorktreeMode,
+    /// What closing the tab of a linked worktree does: ask, or a remembered answer.
+    pub close_worktree: CloseWorktree,
 }
 
 /// What double-clicking a file in the Changes lists does.
@@ -147,6 +150,7 @@ impl Default for Settings {
             group_names: Vec::new(),
             worktree_groups: BTreeMap::new(),
             worktree_mode: WorktreeMode::default(),
+            close_worktree: CloseWorktree::default(),
         }
     }
 }

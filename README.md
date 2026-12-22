@@ -54,7 +54,7 @@ credential helpers, signing and config behave exactly as they do in a terminal.
   credentials prompt for HTTPS and SSH
 - A log file, `gitout.log`, never larger than 10 MB (Settings > Log file > Show log folder).
 - Stashes (with message, untracked files, keep index), tags (lightweight and annotated), remotes, worktrees
-  (add, remove, lock, prune, open in a tab) and submodules (add, remove, update, update to latest)
+  (add, remove, lock, prune, open in a tab; closing a worktree's tab offers to remove it) and submodules (add, remove, update, update to latest)
 - A built-in **terminal** in the repository's folder, with several tabs and your choice of shell
 - Built-in side-by-side diff and three-way merge tools, also usable as git's `difftool` and `mergetool`, or
   your own external tools

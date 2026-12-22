@@ -3,6 +3,7 @@
 mod app;
 mod askpass;
 mod change_groups;
+mod close_worktree;
 mod dialogs;
 mod editor;
 mod file_tree;
