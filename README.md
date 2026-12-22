@@ -58,7 +58,9 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 - A built-in **terminal** in the repository's folder, with several tabs and your choice of shell
 - Built-in side-by-side diff and three-way merge tools, also usable as git's `difftool` and `mergetool`, or
   your own external tools
-- A panel listing every git command Gitout ran, with its output; open the folder in your editor or IDE
+- A panel listing every git command Gitout ran, with its output; open the folder, or any file (right-click
+  it), in your editor or IDE (set it in Settings)
+- Select text in any diff with the mouse and copy it (Ctrl+C, or right-click > Copy)
 - Dark and light themes, zoom
 
 ## Keyboard shortcuts

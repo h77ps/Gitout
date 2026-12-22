@@ -863,8 +863,9 @@ impl GitoutApp {
                         .desired_width(200.0),
                 )
                 .on_hover_text(
-                    "Command that opens a folder, e.g. code, zed, idea, subl, or a full path. The folder is \
-                     added at the end, or where you write {path}. Leave empty for VS Code.",
+                    "Command that opens a folder or a file, e.g. code, zed, idea, subl, or a full path. Used by \
+                     Open in editor (the toolbar, and right-click on a file). The folder or file is added at \
+                     the end, or where you write {path}. Leave empty for VS Code.",
                 );
                 ui.end_row();
                 ui.label("Merge tool");

@@ -63,6 +63,9 @@ pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &mut Sett
                 r.inner.context_menu(|ui| {
                     let from = data.merge_base.clone().unwrap_or_else(|| data.base.clone());
                     let target = DiffTarget::Range { from, to: data.other.clone() };
+                    if f.diff.kind != gitout_core::model::ChangeKind::Deleted {
+                        crate::views::open_in_editor_item(ui, &f.diff.path, actions);
+                    }
                     if ui.button("Open in diff tool").clicked() {
                         actions.push(Action::DiffTool { target: target.clone(), path: f.diff.path.clone() });
                         ui.close();

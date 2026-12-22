@@ -11,6 +11,7 @@ pub use gitout_core::textdiff::RowKind;
 
 use crate::highlight::Span;
 use crate::theme;
+use crate::views::text_select::{self, Selection};
 
 /// One side of a row.
 pub struct Cell<'a> {
@@ -174,13 +175,15 @@ pub fn visible_range(tops: &[f32], heights: &[f32], min_y: f32, max_y: f32) -> s
 }
 
 /// Rows of differing heights in a scroll area, `width` wide; only those on screen are drawn,
-/// each by `draw` in its rect. `scroll_to` brings a row near the top. Returns the first visible row.
+/// each by `draw` in its rect. `scroll_to` brings a row near the top. Dragging a text selection
+/// past the top or bottom scrolls. Returns the first visible row.
 pub fn variable_rows(
     ui: &mut Ui,
     mut area: egui::ScrollArea,
     heights: &[f32],
     width: f32,
     scroll_to: Option<usize>,
+    select: &std::cell::Cell<Selection>,
     mut draw: impl FnMut(&mut Ui, usize, Rect),
 ) -> usize {
     let mut tops = Vec::with_capacity(heights.len());
@@ -199,9 +202,10 @@ pub fn variable_rows(
         ui.allocate_rect(Rect::from_min_size(origin, vec2(width, total)), Sense::hover());
         let range = visible_range(&tops, heights, viewport.min.y, viewport.max.y);
         first = range.start;
-        for i in range {
+        for i in range.clone() {
             draw(ui, i, Rect::from_min_size(origin + vec2(0.0, tops[i]), vec2(width, heights[i])));
         }
+        text_select::follow_pointer(ui, select, range);
     });
     first
 }
@@ -258,6 +262,15 @@ pub fn show<'a>(
         })
         .collect();
 
+    let sel_id = ui.make_persistent_id(("sxs_text", &salt));
+    let sel = std::cell::Cell::new(Selection::load(ui, sel_id));
+    let text_of = |side: u8| {
+        let row = &row;
+        move |i: usize| match (i < rows).then(|| row(i)) {
+            Some(RowView::Line { old, new, .. }) => if side == 0 { old } else { new }.map(|c| c.text.to_string()),
+            _ => None,
+        }
+    };
     let mut first = 0;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -266,7 +279,7 @@ pub fn show<'a>(
             .auto_shrink([false, false])
             .max_height((full.height() - room).max(row_h))
             .id_salt(salt);
-        first = variable_rows(ui, area, &heights, 0.0, scroll_to, |ui, i, rect| {
+        first = variable_rows(ui, area, &heights, 0.0, scroll_to, &sel, |ui, i, rect| {
             let width = rect.width();
             let half = ((width - gutter) / 2.0).max(50.0);
             match row(i) {
@@ -294,7 +307,7 @@ pub fn show<'a>(
                         (left, old, old_bg, colors.removed_fg.gamma_multiply(0.3)),
                         (right, new, new_bg, colors.added_fg.gamma_multiply(0.3)),
                     ];
-                    for (r, cell, bg, word_bg) in cells {
+                    for (side, (r, cell, bg, word_bg)) in (0u8..).zip(cells) {
                         if bg != Color32::TRANSPARENT {
                             ui.painter().rect_filled(r, 0.0, bg);
                         }
@@ -315,11 +328,13 @@ pub fn show<'a>(
                             wrap_job(&mut job, per_line, char_w);
                         }
                         let galley = ui.fonts_mut(|f| f.layout_job(job));
-                        ui.painter().with_clip_rect(text_rect.intersect(ui.clip_rect())).galley(
-                            pos2(text_rect.left() + 6.0 - offset, r.top() + 2.0),
-                            galley,
-                            text_color,
-                        );
+                        let at = pos2(text_rect.left() + 6.0 - offset, r.top() + 2.0);
+                        let resp = ui.interact(r, sel_id.with((i, side)), Sense::click_and_drag());
+                        text_select::track(ui, &sel, side, i, &resp, &galley, at);
+                        resp.context_menu(|ui| text_select::menu(ui, &sel.get(), text_of(side), i));
+                        let painter = ui.painter().with_clip_rect(text_rect.intersect(ui.clip_rect()));
+                        text_select::paint(ui, &painter, &sel.get(), side, i, &galley, at);
+                        painter.galley(at, galley, text_color);
                     }
                     if current {
                         let bar = Rect::from_min_max(
@@ -336,6 +351,8 @@ pub fn show<'a>(
             h_scrollbar(ui, bar_h, text_w, max_offset, h_offset);
         }
     });
+    text_select::finish(ui, &sel, full, text_of(sel.get().side));
+    sel.get().store(ui, sel_id);
     first
 }
 

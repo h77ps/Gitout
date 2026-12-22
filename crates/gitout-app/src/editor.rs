@@ -1,4 +1,4 @@
-//! Opening a repository in an external editor or IDE.
+//! Opening a repository, or a file in it, in an external editor or IDE.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -84,8 +84,8 @@ pub fn display_name(cmd: &str) -> &'static str {
     }
 }
 
-/// Starts the editor on `path` without waiting for it.
-pub fn launch(cmd: &str, path: &Path) -> Result<(), String> {
+/// Starts the editor on `path` (a folder or a file), run in `dir`, without waiting for it.
+pub fn launch(cmd: &str, path: &Path, dir: &Path) -> Result<(), String> {
     let words = command_line(cmd, path)?;
     let mut c = if cfg!(windows) {
         // editor launchers such as code.cmd are batch files, which only cmd can run
@@ -103,7 +103,7 @@ pub fn launch(cmd: &str, path: &Path) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
-    c.current_dir(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = c.spawn().map_err(|e| format!("could not start {}: {e}", words[0]))?;
     // reap it so it does not linger as a zombie
     std::thread::spawn(move || child.wait());
@@ -153,7 +153,7 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let out = dir.path().join("out");
         let cmd = format!("sh -c 'pwd > \"{}\"; echo \"$0\" >> \"{}\"' {{path}}", out.display(), out.display());
-        launch(&cmd, dir.path()).unwrap();
+        launch(&cmd, dir.path(), dir.path()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::fs::read_to_string(&out).map(|s| s.lines().count() < 2).unwrap_or(true) {
             assert!(std::time::Instant::now() < deadline, "editor command did not run");
@@ -164,6 +164,28 @@ mod tests {
         let canon = |p: &str| Path::new(p).canonicalize().unwrap();
         assert_eq!(canon(lines[0]), canon(&dir.path().to_string_lossy()), "runs in the repo");
         assert_eq!(lines[1], dir.path().to_string_lossy(), "gets the repo path");
-        assert!(launch("gitout-no-such-editor-xyz", dir.path()).unwrap_err().contains("could not start"));
+        assert!(launch("gitout-no-such-editor-xyz", dir.path(), dir.path()).unwrap_err().contains("could not start"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_opens_with_the_repo_as_working_folder() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("src").join("a b.rs");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(&file, "").unwrap();
+        let out = dir.path().join("out");
+        let cmd = format!("sh -c 'pwd > \"{}\"; echo \"$0\" >> \"{}\"'", out.display(), out.display());
+        launch(&cmd, &file, dir.path()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::fs::read_to_string(&out).map(|s| s.lines().count() < 2).unwrap_or(true) {
+            assert!(std::time::Instant::now() < deadline, "editor command did not run");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let got = std::fs::read_to_string(&out).unwrap();
+        let lines: Vec<&str> = got.lines().collect();
+        let canon = |p: &str| Path::new(p).canonicalize().unwrap();
+        assert_eq!(canon(lines[0]), canon(&dir.path().to_string_lossy()), "runs in the repo");
+        assert_eq!(lines[1], file.to_string_lossy(), "gets the file, spaces and all");
     }
 }

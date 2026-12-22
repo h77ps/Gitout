@@ -12,6 +12,7 @@ use crate::settings::Settings;
 use crate::tab::Action;
 use crate::theme;
 use crate::views::sxs::{self, Cell, RowView, SplitRow};
+use crate::views::text_select::{self, Selection};
 use crate::worker::DiffData;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,7 +184,14 @@ pub fn show(
     };
     let area = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
     let area = area.auto_shrink([false, false]).id_salt(("diff", &diff.path));
-    sxs::variable_rows(ui, area, &heights, width, None, |ui, i, rect| match rows[i] {
+    let sel_id = ui.make_persistent_id(("diff_text", &diff.path));
+    let sel = std::cell::Cell::new(Selection::load(ui, sel_id));
+    let text_of = |i: usize| match rows.get(i) {
+        Some(DiffRow::Line(h, l)) => Some(diff.hunks[*h].lines[*l].content.clone()),
+        _ => None,
+    };
+    let pane = ui.available_rect_before_wrap();
+    sxs::variable_rows(ui, area, &heights, width, None, &sel, |ui, i, rect| match rows[i] {
         DiffRow::Hunk(h) => {
             let hunk = &diff.hunks[h];
             ui.painter().rect_filled(rect, 0.0, colors.hunk_bg);
@@ -202,8 +210,7 @@ pub fn show(
             let line = line(h, l);
             let selectable = partial && line.kind != LineKind::Context;
             let selected = selection.contains(&(h, l));
-            let sense = if selectable { Sense::click() } else { Sense::hover() };
-            let resp = ui.interact(rect, ui.make_persistent_id(("diff_line", h, l)), sense);
+            let resp = ui.interact(rect, ui.make_persistent_id(("diff_line", h, l)), Sense::click_and_drag());
             let bg = match (selected, line.kind) {
                 (true, _) => colors.selected_bg,
                 (_, LineKind::Added) => colors.added_bg,
@@ -251,7 +258,10 @@ pub fn show(
                 sxs::wrap_job(&mut job, per_line, char_w);
             }
             let galley = ui.fonts_mut(|f| f.layout_job(job));
-            ui.painter().galley(egui::pos2(rect.left() + text_x, rect.top() + 2.0), galley, text_color);
+            let at = egui::pos2(rect.left() + text_x, rect.top() + 2.0);
+            text_select::track(ui, &sel, 0, i, &resp, &galley, at);
+            text_select::paint(ui, ui.painter(), &sel.get(), 0, i, &galley, at);
+            ui.painter().galley(at, galley, text_color);
             if line.no_newline {
                 ui.painter().text(
                     egui::pos2(rect.right() - 6.0, y),
@@ -261,7 +271,8 @@ pub fn show(
                     colors.lineno,
                 );
             }
-            if resp.clicked() {
+            resp.context_menu(|ui| text_select::menu(ui, &sel.get(), text_of, i));
+            if selectable && resp.clicked() {
                 if selected {
                     selection.remove(&(h, l));
                 } else {
@@ -270,6 +281,8 @@ pub fn show(
             }
         }
     });
+    text_select::finish(ui, &sel, pane, text_of);
+    sel.get().store(ui, sel_id);
 }
 
 /// Stage / unstage / discard buttons for a hunk header.
@@ -428,5 +441,155 @@ mod tests {
             diff_rows(&d),
             vec![DiffRow::Hunk(0), DiffRow::Line(0, 0), DiffRow::Line(0, 1), DiffRow::Hunk(1), DiffRow::Line(1, 0)]
         );
+    }
+
+    fn three_lines() -> DiffData {
+        let line = |kind, old, new, content: &str| DiffLine {
+            kind,
+            old_lineno: old,
+            new_lineno: new,
+            content: content.into(),
+            no_newline: false,
+        };
+        let diff = FileDiff {
+            path: "a.rs".into(),
+            old_path: None,
+            kind: ChangeKind::Modified,
+            binary: false,
+            truncated: false,
+            hunks: vec![Hunk {
+                header: "@@ -1,2 +1,2 @@".into(),
+                old_start: 1,
+                old_lines: 2,
+                new_start: 1,
+                new_lines: 2,
+                lines: vec![
+                    line(LineKind::Context, Some(1), Some(1), "fn alpha() {}"),
+                    line(LineKind::Removed, Some(2), None, "\tlet beta = 1;"),
+                    line(LineKind::Added, None, Some(2), "\tlet gamma = 2;"),
+                ],
+            }],
+        };
+        let split = sxs::split_rows(&diff);
+        DiffData { diff, highlight: None, split }
+    }
+
+    /// Runs the diff pane for a frame and returns what was drawn and copied.
+    struct Pane {
+        ctx: egui::Context,
+        data: DiffData,
+        settings: Settings,
+        staging: BTreeSet<(usize, usize)>,
+    }
+
+    impl Pane {
+        fn new(side_by_side: bool) -> Self {
+            let settings = Settings { diff_side_by_side: side_by_side, ..Settings::default() };
+            Self { ctx: egui::Context::default(), data: three_lines(), settings, staging: BTreeSet::new() }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_ui(input, |ui| {
+                let mut actions = Vec::new();
+                show(ui, &self.data, DiffMode::Unstaged, &mut self.staging, &mut self.settings, &mut actions);
+            });
+            out.textures_delta.clear();
+            out
+        }
+
+        /// Where `chars` characters into `needle` is on screen, mid-height; the rightmost copy
+        /// when `right`, else the leftmost.
+        fn find(out: &egui::FullOutput, needle: &str, chars: usize, right: bool) -> egui::Pos2 {
+            let mut found: Vec<egui::Pos2> = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == needle => {
+                        let r = t.galley.pos_from_cursor(egui::text::CCursor::new(chars));
+                        Some(t.pos + r.center().to_vec2())
+                    }
+                    _ => None,
+                })
+                .collect();
+            found.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let p = if right { found.last() } else { found.first() };
+            *p.unwrap_or_else(|| panic!("{needle:?} is not drawn"))
+        }
+
+        fn at(out: &egui::FullOutput, needle: &str, chars: usize) -> egui::Pos2 {
+            Self::find(out, needle, chars, false)
+        }
+
+        fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+            use egui::{Event, Modifiers, PointerButton};
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(from), button(from, true)]);
+            self.frame(vec![Event::PointerMoved(from + vec2(20.0, 2.0))]);
+            self.frame(vec![Event::PointerMoved(to)]);
+            self.frame(vec![button(to, false)]);
+        }
+
+        fn click(&mut self, at: egui::Pos2) {
+            use egui::{Event, Modifiers, PointerButton};
+            let button = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(at), button(true)]);
+            self.frame(vec![button(false)]);
+        }
+
+        fn copied(&mut self) -> Option<String> {
+            let out = self.frame(vec![egui::Event::Copy]);
+            out.platform_output.commands.iter().find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+        }
+    }
+
+    #[test]
+    fn dragging_over_a_unified_diff_selects_text_to_copy() {
+        let mut pane = Pane::new(false);
+        let out = pane.frame(vec![]);
+        // tabs show as four spaces; the copy keeps the real text
+        let from = Pane::at(&out, "fn alpha() {}", 3);
+        let to = Pane::at(&out, "    let gamma = 2;", 7);
+        pane.drag(from, to);
+        assert_eq!(pane.copied().as_deref(), Some("alpha() {}\n\tlet beta = 1;\n\tlet"));
+        assert!(pane.staging.is_empty(), "a drag does not pick lines for staging");
+        // a click clears the text selection and still picks the line for staging
+        pane.click(to);
+        assert_eq!(pane.copied(), None);
+        assert_eq!(pane.staging, BTreeSet::from([(0, 2)]));
+    }
+
+    #[test]
+    fn side_by_side_selects_on_one_side_only() {
+        let mut pane = Pane::new(true);
+        let out = pane.frame(vec![]);
+        let from = Pane::at(&out, "fn alpha() {}", 0);
+        let to = Pane::at(&out, "    let gamma = 2;", 18);
+        // started on the left, so the right side (where the drag ends) is not copied
+        let left_end = Pane::at(&out, "    let beta = 1;", 17);
+        pane.drag(from, egui::pos2(left_end.x + 1.0, to.y));
+        assert_eq!(pane.copied().as_deref(), Some("fn alpha() {}\n\tlet beta = 1;"));
+        // the context line is on both sides: start on its right copy
+        let from = Pane::find(&out, "fn alpha() {}", 12, true);
+        assert!(from.x > to.x - 200.0, "on the right");
+        pane.drag(from, to);
+        assert_eq!(pane.copied().as_deref(), Some("}\n\tlet gamma = 2;"));
     }
 }

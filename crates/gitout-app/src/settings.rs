@@ -47,7 +47,7 @@ pub struct Settings {
     pub terminal_shell: String,
     /// What double-clicking a file in Changes does.
     pub file_double_click: FileDoubleClick,
-    /// Command that opens a repository in an editor or IDE; empty uses `editor::DEFAULT`.
+    /// Command that opens a repository or a file in an editor or IDE; empty uses `editor::DEFAULT`.
     pub editor: String,
     /// Favorite branches, keyed by the repository's main worktree path.
     pub favorite_branches: BTreeMap<String, BTreeSet<String>>,

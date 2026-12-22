@@ -618,6 +618,7 @@ impl EntryList<'_> {
             g.menu_items(ui, &paths, actions);
         }
         ui.separator();
+        crate::views::open_in_editor_item(ui, path, actions);
         if ui.button("Copy path").clicked() {
             actions.push(Action::Copy(path.to_string()));
             ui.close();
@@ -677,6 +678,9 @@ impl EntryList<'_> {
                 g.menu_items(ui, &targets(g.picked, self.order, &e.path), actions);
             }
             ui.separator();
+            if e.kind != ChangeKind::Deleted {
+                crate::views::open_in_editor_item(ui, &e.path, actions);
+            }
             let target = if staged { DiffTarget::Staged } else { DiffTarget::Unstaged };
             if ui.button("Open in diff tool").clicked() {
                 actions.push(Action::DiffTool { target: target.clone(), path: e.path.clone() });
@@ -741,6 +745,9 @@ fn file_lists(
                     if ui.button("Open in external merge tool").clicked() {
                         actions.push(Action::ExternalMergeTool(c.path.clone()));
                         ui.close();
+                    }
+                    if c.ours || c.theirs {
+                        crate::views::open_in_editor_item(ui, &c.path, actions);
                     }
                     if ui.button("Copy path").clicked() {
                         actions.push(Action::Copy(c.path.clone()));

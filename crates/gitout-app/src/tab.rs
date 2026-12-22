@@ -86,6 +86,8 @@ pub enum Action {
     OpenRepo(PathBuf),
     /// Open the working folder in the configured editor.
     OpenInEditor,
+    /// Open a file or folder (relative to the working folder) in the configured editor.
+    OpenFileInEditor(String),
     /// Change the change groups (applied by the app, which owns the settings).
     EditGroups(crate::change_groups::GroupEdit),
     /// Write the change-group rules file and reload.
@@ -804,6 +806,7 @@ impl RepoTab {
                 Action::ScrollToSelected => self.scroll_to_selected = true,
                 Action::OpenRepo(p) => self.open_requests.push(p),
                 Action::OpenInEditor => self.open_in_editor(&settings.editor),
+                Action::OpenFileInEditor(p) => self.open_file_in_editor(&settings.editor, &p),
                 // applied by the app before the tab sees the actions
                 Action::EditGroups(_) => {}
                 Action::SaveGroupRules(text) => self.save_group_rules(&text),
@@ -878,16 +881,32 @@ impl RepoTab {
 
     /// Opens this tab's working folder in the editor `setting` names (or the default).
     pub fn open_in_editor(&mut self, setting: &str) {
+        let dir = self.workdir();
+        self.launch_editor(setting, &dir, &dir);
+    }
+
+    /// Opens `path` (relative to the working folder) in the editor `setting` names, from the
+    /// working folder.
+    pub fn open_file_in_editor(&mut self, setting: &str, path: &str) {
+        let dir = self.workdir();
+        let full = dir.join(path);
+        if !full.exists() {
+            self.toasts.push(Toast::error(format!("{path} is not in the working folder (it was deleted or moved)")));
+            return;
+        }
+        self.launch_editor(setting, &full, &dir);
+    }
+
+    fn launch_editor(&mut self, setting: &str, path: &std::path::Path, dir: &std::path::Path) {
         let cmd = crate::editor::command(setting);
-        let dir = self.snapshot.as_ref().map(|s| s.workdir.clone()).unwrap_or_else(|| self.path.clone());
-        match crate::editor::launch(cmd, &dir) {
+        match crate::editor::launch(cmd, path, dir) {
             Ok(()) => self.toasts.push(Toast::info(format!("Opening in {}", crate::editor::display_name(cmd)))),
             Err(e) => self.toasts.push(Toast {
                 kind: ToastKind::Error,
                 text: format!("Could not open the editor: {e}"),
                 details: Some(format!(
                     "Command: {cmd}\n{e}\n\nSet the editor command in View → Settings. Use a full path if the \
-                     program is not on PATH, and {{path}} to choose where the folder goes."
+                     program is not on PATH, and {{path}} to choose where the folder or file goes."
                 )),
                 undo: None,
             }),
@@ -1071,6 +1090,42 @@ mod tests {
         go(&mut tab, Action::Refresh);
         wait_for_log(&mut tab, "a");
         assert_eq!(tab.history_branch, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_in_editor_gets_the_files_full_path() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let ctx = egui::Context::default();
+        let mut tab = crate::views::repo::tests::tab_on_repo(dir.path(), &ctx);
+        let out = tempfile::TempDir::new().unwrap();
+        let out = out.path().join("opened");
+        let settings =
+            Settings { editor: format!("sh -c 'echo \"$0\" > \"{}\"'", out.display()), ..Settings::default() };
+        tab.apply(vec![Action::OpenFileInEditor("a.txt".into())], &ctx, &settings);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !std::fs::read_to_string(&out).is_ok_and(|s| s.ends_with('\n')) {
+            assert!(std::time::Instant::now() < deadline, "the editor did not start");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let got = std::fs::read_to_string(&out).unwrap();
+        let canon = |p: &str| std::path::Path::new(p).canonicalize().unwrap();
+        assert_eq!(canon(got.trim_end()), canon(&dir.path().join("a.txt").to_string_lossy()));
+        assert_eq!(
+            tab.toasts.last().map(|t| t.kind),
+            Some(ToastKind::Info),
+            "{:?}",
+            tab.toasts.last().map(|t| &t.text)
+        );
+
+        // a deleted file cannot be opened: say so, and start nothing
+        std::fs::remove_file(&out).unwrap();
+        tab.apply(vec![Action::OpenFileInEditor("gone.txt".into())], &ctx, &settings);
+        let last = tab.toasts.last().unwrap();
+        assert_eq!(last.kind, ToastKind::Error);
+        assert!(last.text.contains("gone.txt"), "{}", last.text);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!out.exists());
     }
 
     #[test]
