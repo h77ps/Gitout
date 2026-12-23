@@ -105,6 +105,17 @@ pub struct DiffData {
     pub highlight: Option<Highlighted>,
     /// Rows for side-by-side display.
     pub split: Vec<SplitRow>,
+    /// The characters that changed in each removed or added line paired with another, by
+    /// `(hunk, line)`, as byte ranges: marked in the unified view as they are side by side.
+    pub line_words: std::collections::HashMap<(usize, usize), Vec<std::ops::Range<usize>>>,
+}
+
+impl DiffData {
+    pub fn new(diff: FileDiff, highlight: Option<Highlighted>) -> Self {
+        let split = sxs::split_rows(&diff);
+        let line_words = sxs::line_words(&split);
+        DiffData { diff, highlight, split, line_words }
+    }
 }
 
 /// A conflicted file for the built-in merge tool.
@@ -332,8 +343,7 @@ impl Worker {
 
 fn diff_data(diff: FileDiff, o: &Options) -> DiffData {
     let hl = if o.highlight { highlight::highlight_diff(&diff, o.dark) } else { None };
-    let split = sxs::split_rows(&diff);
-    DiffData { diff, highlight: hl, split }
+    DiffData::new(diff, hl)
 }
 
 fn run(repo: Repo, mut opts: Options, rx: Receiver<Request>, tx: Sender<Response>, notify: Notify) {

@@ -23,7 +23,7 @@ credential helpers, signing and config behave exactly as they do in a terminal.
   history of HEAD (the current branch) by default; click another branch in the sidebar to show its history
   instead (the current branch goes back to HEAD's). One click shows every branch, another hides remote
   branches
-- Diffs unified or side by side, with syntax highlighting
+- Diffs unified or side by side, with syntax highlighting, and the characters that changed within a line marked
 
 **Branches and the sidebar**
 - Branches, remotes, tags, stashes, worktrees and submodules in one sidebar, with a filter and

@@ -30,6 +30,9 @@ pub struct DiffColors {
     pub hunk_bg: Color32,
     pub added_fg: Color32,
     pub removed_fg: Color32,
+    /// Behind the characters that changed within an added or removed line.
+    pub added_word_bg: Color32,
+    pub removed_word_bg: Color32,
     pub lineno: Color32,
 }
 
@@ -42,6 +45,8 @@ pub fn diff_colors(dark: bool) -> DiffColors {
             hunk_bg: Color32::from_rgb(0x26, 0x2C, 0x3A),
             added_fg: Color32::from_rgb(0x7E, 0xE7, 0x87),
             removed_fg: Color32::from_rgb(0xFF, 0x9A, 0x9A),
+            added_word_bg: Color32::from_rgb(0x24, 0x5A, 0x34),
+            removed_word_bg: Color32::from_rgb(0x74, 0x2B, 0x32),
             lineno: Color32::from_gray(110),
         }
     } else {
@@ -52,6 +57,8 @@ pub fn diff_colors(dark: bool) -> DiffColors {
             hunk_bg: Color32::from_rgb(0xE8, 0xEE, 0xF8),
             added_fg: Color32::from_rgb(0x11, 0x63, 0x29),
             removed_fg: Color32::from_rgb(0x9A, 0x1C, 0x1C),
+            added_word_bg: Color32::from_rgb(0x8E, 0xE0, 0xA2),
+            removed_word_bg: Color32::from_rgb(0xFF, 0xA8, 0xA8),
             lineno: Color32::from_gray(150),
         }
     }
@@ -474,6 +481,17 @@ mod tests {
             assert!(contrast(p.control_border, p.input) >= 1.7, "{name}: input border");
             for fill in [p.control, p.input, p.hover, p.active, p.elevated, p.bg] {
                 assert!(contrast(p.text, fill) >= 4.5, "{name}: text on {fill:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn changed_characters_stand_out_from_their_line_and_stay_readable() {
+        for (name, p, dark) in [("dark", DARK, true), ("light", LIGHT, false)] {
+            let c = diff_colors(dark);
+            for (line, word) in [(c.added_bg, c.added_word_bg), (c.removed_bg, c.removed_word_bg)] {
+                assert!(contrast(word, line) >= 1.35, "{name}: {word:?} on line {line:?}: {}", contrast(word, line));
+                assert!(contrast(p.text, word) >= 4.5, "{name}: text on {word:?}: {}", contrast(p.text, word));
             }
         }
     }

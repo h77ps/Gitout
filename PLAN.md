@@ -539,6 +539,16 @@ Steps (each a commit; gates after each):
 - [x] A worktree is opened in a tab once it is made (a relative path is taken from the working folder, as git
   does); not when making it fails.
 
+### Changed characters marked in diffs (2026-12-23)
+- [x] `textdiff::word_diff` narrows a replaced word to the characters that differ (common start and end
+  dropped when they are at least half the shorter word): `count` to `counter` marks `er`, `10` to `12` marks
+  `0`/`2`, `alpha` to `omega` stays whole. Used by side by side, the built-in diff tool and now unified.
+- [x] Unified view marks them too: `DiffData::new` builds `line_words` (by `(hunk, line)`) from the
+  side-by-side pairing, and unified lines are drawn with `sxs::cell_job`.
+- [x] Solid mark colours `added_word_bg` / `removed_word_bg` in `DiffColors` (were 30% of the text colour),
+  tested to stand out from the line (contrast ≥ 1.35) and keep text readable (≥ 4.5). Not yet looked at in
+  the running app.
+
 ### Diff text selection and Open in editor (2026-12-22)
 - [x] Select text in the diff panes with the mouse (`views/text_select.rs`). The rows are painted and only
   those on screen exist, so a selection is two (row, column) points kept in egui memory per pane, not

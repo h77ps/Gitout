@@ -234,6 +234,24 @@ fn tokens(s: &str) -> Vec<&str> {
     out
 }
 
+/// Narrows two replaced pieces of text to the characters that differ, by dropping the characters
+/// they start and end with in common, when those are at least half of the shorter piece (so `count`
+/// to `counter` marks `er`, while `alpha` to `omega` stays marked whole). Returns the narrowed
+/// ranges and how many bytes were dropped from the old piece.
+fn trim_common(old: &str, o: Range<usize>, new: &str, n: Range<usize>) -> (Range<usize>, Range<usize>, usize) {
+    let (a, b) = (&old[o.clone()], &new[n.clone()]);
+    let prefix: usize = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum();
+    let (ra, rb) = (&a[prefix..], &b[prefix..]);
+    let suffix: usize =
+        ra.chars().rev().zip(rb.chars().rev()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum();
+    let shorter = a.chars().count().min(b.chars().count());
+    let common = a[..prefix].chars().count() + ra[ra.len() - suffix..].chars().count();
+    if common == 0 || common * 2 < shorter {
+        return (o, n, 0);
+    }
+    (o.start + prefix..o.end - suffix, n.start + prefix..n.end - suffix, prefix + suffix)
+}
+
 /// Byte ranges that differ between two lines, merged where adjacent. Lines that share almost
 /// nothing get no word highlights (the whole line is already marked).
 pub fn word_diff(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
@@ -267,8 +285,11 @@ pub fn word_diff(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>)
             DiffOp::Delete { old_index, old_len, .. } => push(&mut ro, oa[old_index]..oa[old_index + old_len]),
             DiffOp::Insert { new_index, new_len, .. } => push(&mut rn, ob[new_index]..ob[new_index + new_len]),
             DiffOp::Replace { old_index, old_len, new_index, new_len } => {
-                push(&mut ro, oa[old_index]..oa[old_index + old_len]);
-                push(&mut rn, ob[new_index]..ob[new_index + new_len]);
+                let (o, n) = (oa[old_index]..oa[old_index + old_len], ob[new_index]..ob[new_index + new_len]);
+                let (o, n, kept) = trim_common(old, o, new, n);
+                same += kept;
+                push(&mut ro, o);
+                push(&mut rn, n);
             }
         }
     }
@@ -347,10 +368,19 @@ mod tests {
 
     #[test]
     fn words_that_changed_are_marked() {
+        // a word mostly the same: only the characters that differ
         let (o, n) = word_diff("let total = price * count;", "let total = price * amount;");
-        assert_eq!(&"let total = price * count;"[o[0].clone()], "count");
-        assert_eq!(&"let total = price * amount;"[n[0].clone()], "amount");
+        assert_eq!(&"let total = price * count;"[o[0].clone()], "c");
+        assert_eq!(&"let total = price * amount;"[n[0].clone()], "am");
         assert_eq!((o.len(), n.len()), (1, 1));
+        let (o, n) = word_diff("let n = count + 1;", "let n = counter + 1;");
+        assert!(o.is_empty());
+        assert_eq!(&"let n = counter + 1;"[n[0].clone()], "er");
+        let (o, n) = word_diff("let x = 10;", "let x = 12;");
+        assert_eq!((&"let x = 10;"[o[0].clone()], &"let x = 12;"[n[0].clone()]), ("0", "2"));
+        // a word with little in common is marked whole
+        let (o, n) = word_diff("let x = alpha;", "let x = omega;");
+        assert_eq!((&"let x = alpha;"[o[0].clone()], &"let x = omega;"[n[0].clone()]), ("alpha", "omega"));
 
         let (o, n) = word_diff("foo(bar)", "foo(bar, baz)");
         assert!(o.is_empty());
@@ -360,7 +390,9 @@ mod tests {
         assert_eq!(word_diff("alpha beta", "1234567890"), (vec![], vec![]));
         // multi-byte text stays on char boundaries
         let (o, n) = word_diff("naïve café", "naïve cafés");
-        assert_eq!(&"naïve café"[o[0].clone()], "café");
-        assert_eq!(&"naïve cafés"[n[0].clone()], "cafés");
+        assert!(o.is_empty());
+        assert_eq!(&"naïve cafés"[n[0].clone()], "s");
+        let (o, n) = word_diff("ça été", "ça étè");
+        assert_eq!((&"ça été"[o[0].clone()], &"ça étè"[n[0].clone()]), ("é", "è"));
     }
 }

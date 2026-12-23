@@ -1,5 +1,6 @@
 //! Side-by-side diff rendering, shared by the diff tool and the diff panes.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use egui::text::LayoutJob;
@@ -99,6 +100,25 @@ pub fn split_rows(diff: &FileDiff) -> Vec<SplitRow> {
         }
     }
     rows
+}
+
+/// The changed characters of each paired removed or added line, by `(hunk, line)`.
+pub fn line_words(rows: &[SplitRow]) -> HashMap<(usize, usize), Vec<Range<usize>>> {
+    let mut out = HashMap::new();
+    for row in rows {
+        if let SplitRow::Line { old: Some(o), new: Some(n), old_words, new_words, .. } = row
+            && o != n
+        {
+            out.insert(*o, old_words.clone());
+            out.insert(*n, new_words.clone());
+        }
+    }
+    out
+}
+
+/// Background behind changed characters: a stronger shade of the line's own colour.
+pub fn word_bg(colors: &theme::DiffColors, added: bool) -> Color32 {
+    if added { colors.added_word_bg } else { colors.removed_word_bg }
 }
 
 /// Text of a cell: syntax colours, with a background behind the changed words. Tabs become
@@ -303,10 +323,8 @@ pub fn show<'a>(
                         RowKind::Removed => (colors.removed_bg, filler),
                         RowKind::Added => (filler, colors.added_bg),
                     };
-                    let cells = [
-                        (left, old, old_bg, colors.removed_fg.gamma_multiply(0.3)),
-                        (right, new, new_bg, colors.added_fg.gamma_multiply(0.3)),
-                    ];
+                    let cells =
+                        [(left, old, old_bg, word_bg(&colors, false)), (right, new, new_bg, word_bg(&colors, true))];
                     for (side, (r, cell, bg, word_bg)) in (0u8..).zip(cells) {
                         if bg != Color32::TRANSPARENT {
                             ui.painter().rect_filled(r, 0.0, bg);

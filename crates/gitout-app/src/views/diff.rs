@@ -2,8 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::text::LayoutJob;
-use egui::{Color32, FontId, RichText, Sense, TextFormat, Ui, vec2};
+use egui::{Color32, FontId, RichText, Sense, Ui, vec2};
 use gitout_core::model::{FileDiff, LineKind};
 use gitout_core::patch::{self, PatchMode};
 
@@ -248,12 +247,8 @@ pub fn show(
             };
             let x0 = rect.left() + 2.0 * num_w + 6.0;
             p.text(egui::pos2(x0, y), egui::Align2::LEFT_CENTER, sign, font.clone(), sign_color);
-            let mut job = line_job(
-                line,
-                data.highlight.as_ref().and_then(|hl| hl.get(h)).and_then(|v| v.get(l)),
-                &font,
-                text_color,
-            );
+            let word_bg = sxs::word_bg(&colors, line.kind == LineKind::Added);
+            let mut job = sxs::cell_job(&unified_cell(data, h, l), &font, text_color, word_bg);
             if wrap {
                 sxs::wrap_job(&mut job, per_line, char_w);
             }
@@ -383,28 +378,15 @@ fn show_split(ui: &mut Ui, data: &DiffData, mode: DiffMode, partial: bool, wrap:
     ui.data_mut(|d| d.insert_temp(id, h_offset));
 }
 
-fn line_job(
-    line: &gitout_core::model::DiffLine,
-    spans: Option<&Vec<crate::highlight::Span>>,
-    font: &FontId,
-    default: Color32,
-) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let content = line.content.replace('\t', "    ");
-    match spans {
-        Some(spans) if !spans.is_empty() => {
-            for s in spans {
-                let [r, g, b] = s.color;
-                job.append(
-                    &s.text.replace('\t', "    "),
-                    0.0,
-                    TextFormat::simple(font.clone(), Color32::from_rgb(r, g, b)),
-                );
-            }
-        }
-        _ => job.append(&content, 0.0, TextFormat::simple(font.clone(), default)),
+/// A unified-view line as a cell: its text, syntax colours and changed characters.
+fn unified_cell(data: &DiffData, h: usize, l: usize) -> Cell<'_> {
+    let line = &data.diff.hunks[h].lines[l];
+    Cell {
+        lineno: None,
+        text: line.content.as_str(),
+        spans: data.highlight.as_ref().and_then(|hl| hl.get(h)).and_then(|v| v.get(l)).map(Vec::as_slice),
+        words: data.line_words.get(&(h, l)).map_or(&[], Vec::as_slice),
     }
-    job
 }
 
 #[cfg(test)]
@@ -470,8 +452,19 @@ mod tests {
                 ],
             }],
         };
-        let split = sxs::split_rows(&diff);
-        DiffData { diff, highlight: None, split }
+        DiffData::new(diff, None)
+    }
+
+    #[test]
+    fn unified_lines_mark_the_characters_that_changed() {
+        let data = three_lines();
+        let marked = |h, l| {
+            let cell = unified_cell(&data, h, l);
+            cell.words.iter().map(|w| cell.text[w.clone()].to_string()).collect::<Vec<_>>()
+        };
+        assert!(marked(0, 0).is_empty(), "context lines have no marks");
+        assert_eq!(marked(0, 1), ["beta", "1"]);
+        assert_eq!(marked(0, 2), ["gamma", "2"]);
     }
 
     /// Runs the diff pane for a frame and returns what was drawn and copied.

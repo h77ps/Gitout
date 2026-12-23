@@ -177,8 +177,8 @@ mod tests {
             behind: vec![],
             ahead_count: 3,
             behind_count: 0,
-            files: vec![DiffData {
-                diff: FileDiff {
+            files: vec![DiffData::new(
+                FileDiff {
                     path: "a.txt".into(),
                     old_path: None,
                     kind: ChangeKind::Added,
@@ -186,9 +186,8 @@ mod tests {
                     hunks: vec![],
                     truncated: false,
                 },
-                highlight: None,
-                split: vec![],
-            }],
+                None,
+            )],
         });
         assert!(render(Some(s)).is_empty());
     }

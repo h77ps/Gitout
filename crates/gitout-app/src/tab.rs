@@ -1296,17 +1296,18 @@ mod tests {
     }
 
     fn cmp_data(other: &str, paths: &[&str]) -> CompareData {
-        let file = |p: &str| DiffData {
-            diff: gitout_core::model::FileDiff {
-                path: p.into(),
-                old_path: None,
-                kind: gitout_core::model::ChangeKind::Modified,
-                binary: false,
-                hunks: vec![],
-                truncated: false,
-            },
-            highlight: None,
-            split: vec![],
+        let file = |p: &str| {
+            DiffData::new(
+                gitout_core::model::FileDiff {
+                    path: p.into(),
+                    old_path: None,
+                    kind: gitout_core::model::ChangeKind::Modified,
+                    binary: false,
+                    hunks: vec![],
+                    truncated: false,
+                },
+                None,
+            )
         };
         CompareData {
             base: "HEAD".into(),
