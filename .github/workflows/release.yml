@@ -158,7 +158,9 @@ jobs:
   macos:
     name: macOS
     needs: prepare
-    runs-on: macos-latest
+    # An Intel Mac: GitHub's arm64 Macs (macos-latest) were often all busy and the job was cancelled unstarted.
+    # The build is universal (both targets cross-built), so the runner's own CPU does not matter.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
         with:

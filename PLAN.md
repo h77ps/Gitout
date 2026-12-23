@@ -59,7 +59,8 @@ commit, run the local gates:
    waited for it. Now `publish` needs only Linux and Windows, and a `macos-upload` job adds the macOS zip and
    its line in `SHA256SUMS.txt` to the published release (`--clobber`, so a re-run is safe).
    `.github/workflows/release-retry.yml` re-runs a failed Release run's failed jobs once when none of them
-   started (0 steps). Not yet tried on GitHub.
+   started (0 steps). The 0.16.0 re-run got no arm64 Mac either, and CI's macOS test job had the same problem,
+   so CI and the release's macOS job now run on `macos-15-intel` (the app is still universal). Not yet tried on GitHub.
 
 ## Context
 The goal is a native desktop Git client for Windows, Linux and macOS. It should cover a developer's everyday
