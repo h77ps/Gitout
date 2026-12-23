@@ -175,9 +175,13 @@ jobs:
           path: dist/gitout-*-macos-universal.zip
           if-no-files-found: error
 
+  # Publishing waits only for Linux and Windows. GitHub's Mac runners are often all busy, and a macOS job that
+  # gets no runner is cancelled after a while: that must not hold back the release. The macOS app is added to
+  # the published release by the next job once it is built, also when a re-run builds it
+  # (.github/workflows/release-retry.yml re-runs a Release run once when a job got no runner).
   publish:
     name: Publish the release
-    needs: [prepare, linux-windows, macos]
+    needs: [prepare, linux-windows]
     if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
@@ -202,3 +206,28 @@ jobs:
             --title "Gitout ${TAG#v}" \
             --verify-tag \
             --generate-notes
+
+  macos-upload:
+    name: Add the macOS app to the release
+    needs: [prepare, macos, publish]
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: dist
+      - name: Upload the app and update the checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          cd dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --output all.txt
+          # keep every other line, so running this twice does not list the app twice
+          grep -v -- '-macos-universal\.zip$' all.txt > SHA256SUMS.txt || true
+          sha256sum gitout-*-macos-universal.zip >> SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" gitout-*-macos-universal.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

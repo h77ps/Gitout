@@ -54,6 +54,12 @@ commit, run the local gates:
    --skip-checks` when it passed (otherwise the checks run as before), and the build jobs use
    `Swatinem/rust-cache` (caches are per branch: Run workflow runs on master reuse them, a pushed tag only
    gets master's). Not yet tried on GitHub.
+   **Mac runners (2026-12-23):** the 0.15.0 and 0.16.0 runs failed because GitHub had no free macOS arm64
+   runner: the job was cancelled with no steps run ("not acquired by Runner of type hosted"), and publishing
+   waited for it. Now `publish` needs only Linux and Windows, and a `macos-upload` job adds the macOS zip and
+   its line in `SHA256SUMS.txt` to the published release (`--clobber`, so a re-run is safe).
+   `.github/workflows/release-retry.yml` re-runs a failed Release run's failed jobs once when none of them
+   started (0 steps). Not yet tried on GitHub.
 
 ## Context
 The goal is a native desktop Git client for Windows, Linux and macOS. It should cover a developer's everyday
