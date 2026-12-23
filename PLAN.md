@@ -539,6 +539,24 @@ Steps (each a commit; gates after each):
 - [x] A worktree is opened in a tab once it is made (a relative path is taken from the working folder, as git
   does); not when making it fails.
 
+### Update check and self-update (2026-12-23)
+- [x] `update.rs`: `fetch_latest` asks `api.github.com/repos/h77ps/Gitout/releases/latest` (ureq; rustls with the
+  ring provider, since aws-lc needs CMake and does not cross-build with MinGW; User-Agent `Gitout/<version>`
+  only). `download` gets this platform's archive (`-x86_64-linux.tar.gz`, `-x86_64-windows.zip`,
+  `-macos-universal.zip`) and refuses it unless its SHA-256 matches `SHA256SUMS.txt`. `install` unpacks beside the
+  running copy, renames the copy to `<name>.old`, moves the new one in (puts the old back if that fails) and
+  removes `.old`; Windows cannot remove the running `.exe`, so each start removes a leftover `.old`. On macOS the
+  whole `.app` is replaced. Permission denied says to download from the release page.
+- [x] `updater.rs`: background check on startup (Settings → Updates, on by default; never in debug builds) and
+  Check for updates in About and Settings. The window: release notes, Update and restart, Release page, Skip
+  this version (`skipped_version`, still offered by a manual check), Not now; then Restart now, which closes
+  Gitout and `main` starts the new copy after settings are saved.
+- [x] Tests: versions, release JSON, checksums, installing from tar.gz / zip / .app, a broken archive leaving the
+  copy alone, check → download → install against a local HTTP server, the updater's states, and an ignored
+  test against the real release (`cargo test -p gitout -- --ignored real_release`: passed on Linux with 0.16.0).
+- [ ] Try in the running app on each OS (needs a release newer than the installed one); the macOS swap of a
+  signed `.app` and Windows' rename of the running `.exe` are tested only with fake files.
+
 ### Changed characters marked in diffs (2026-12-23)
 - [x] `textdiff::word_diff` narrows a replaced word to the characters that differ (common start and end
   dropped when they are at least half the shorter word): `count` to `counter` marks `er`, `10` to `12` marks

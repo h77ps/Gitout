@@ -65,6 +65,8 @@ pub struct GitoutApp {
     removals: Vec<crate::close_worktree::Removal>,
     /// Tabs still to close (Close other tabs), each once no question is open.
     close_queue: Vec<PathBuf>,
+    /// Checking for, offering and installing a newer version.
+    updater: crate::updater::Updater,
 }
 
 impl GitoutApp {
@@ -86,6 +88,7 @@ impl GitoutApp {
             close_prompt: None,
             removals: Vec::new(),
             close_queue: Vec::new(),
+            updater: Default::default(),
             applied: None,
             last_error: None,
             error_window: None,
@@ -110,6 +113,14 @@ impl GitoutApp {
         }
         if migrated {
             app.toast(Toast::info("Oxigit is now Gitout: your settings came along"));
+        }
+        if let Ok(t) = crate::update::Target::current() {
+            // what an update on Windows could not remove while the old copy ran
+            t.clean_up();
+        }
+        // not from a development build, whose version is not a release
+        if app.settings.check_updates && !cfg!(debug_assertions) {
+            app.updater.check(false, &cc.egui_ctx);
         }
         if !app.settings.old_tools_offered && app.git_version.is_ok() {
             let cli = gitout_core::GitCli::new(std::env::temp_dir());
@@ -885,6 +896,10 @@ impl GitoutApp {
                 crate::settings_ui::Request::RegisterTools => {
                     self.global = Some(GlobalDialog::RegisterTools { make_default: true });
                 }
+                crate::settings_ui::Request::CheckUpdates => {
+                    self.show_about = true;
+                    self.updater.check(true, ctx);
+                }
                 crate::settings_ui::Request::OpenLogFolder => {
                     if let Some(dir) = crate::logging::dir()
                         && let Err(e) = crate::util::open_folder(&dir)
@@ -910,6 +925,7 @@ impl GitoutApp {
             ui.set_max_width(460.0);
             ui.heading(format!("Gitout {}", env!("CARGO_PKG_VERSION")));
             ui.label("A cross-platform Git client written in Rust with egui.");
+            self.updater.about_ui(ui);
             ui.label(RichText::new(format!("Created by {AUTHOR}")).family(theme::semibold()));
             ui.weak(format!("Licensed under {}.", env!("CARGO_PKG_LICENSE").replace(" OR ", " or ")));
             match &self.git_version {
@@ -1103,6 +1119,7 @@ impl eframe::App for GitoutApp {
         self.apply_style(&ctx);
         self.poll_clone(&ctx);
         self.poll_removals();
+        self.updater.poll(&self.settings);
         if !self.removals.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -1180,6 +1197,7 @@ impl eframe::App for GitoutApp {
         self.global_dialog(&ctx);
         self.settings_window(&ctx);
         self.about_window(&ctx);
+        self.updater.window_ui(&ctx, &mut self.settings);
         self.toasts_ui(&ctx);
         self.error_window_ui(&ctx);
         self.old_tools_ui(&ctx);

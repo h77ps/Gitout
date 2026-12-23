@@ -18,6 +18,8 @@ mod tab;
 mod tab_order;
 mod terminal;
 mod theme;
+mod update;
+mod updater;
 mod util;
 mod views;
 mod watcher;
@@ -75,6 +77,13 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| Ok(Box::new(app::GitoutApp::new(cc, open, migrated)))),
     );
+    // Restart now, after an update: start the new copy once this one has saved and closed
+    if let Some(run) = updater::RESTART.lock().ok().and_then(|mut r| r.take()) {
+        log::info!("Starting the updated Gitout at {}", run.display());
+        if let Err(e) = update::launch(&run) {
+            log::error!("Cannot start {}: {e}", run.display());
+        }
+    }
     match &result {
         Ok(()) => log::info!("Gitout closed"),
         Err(e) => log::error!("Gitout stopped: {e}"),

@@ -63,6 +63,10 @@ pub struct Settings {
     pub worktree_mode: WorktreeMode,
     /// What closing the tab of a linked worktree does: ask, or a remembered answer.
     pub close_worktree: CloseWorktree,
+    /// Ask GitHub for a newer version when Gitout starts.
+    pub check_updates: bool,
+    /// A version the user chose to skip: not offered on startup (Check for updates still shows it).
+    pub skipped_version: String,
 }
 
 /// What double-clicking a file in the Changes lists does.
@@ -151,6 +155,8 @@ impl Default for Settings {
             worktree_groups: BTreeMap::new(),
             worktree_mode: WorktreeMode::default(),
             close_worktree: CloseWorktree::default(),
+            check_updates: true,
+            skipped_version: String::new(),
         }
     }
 }

@@ -18,11 +18,12 @@ pub enum Page {
     Remotes,
     Worktrees,
     Tools,
+    Updates,
     Logging,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::Appearance,
         Page::Changes,
         Page::Diffs,
@@ -30,6 +31,7 @@ impl Page {
         Page::Remotes,
         Page::Worktrees,
         Page::Tools,
+        Page::Updates,
         Page::Logging,
     ];
 
@@ -42,6 +44,7 @@ impl Page {
             Page::Remotes => "Fetch and pull",
             Page::Worktrees => "Worktrees",
             Page::Tools => "Editor and tools",
+            Page::Updates => "Updates",
             Page::Logging => "Log file",
         }
     }
@@ -56,6 +59,7 @@ impl Page {
             Page::Remotes => icon::CLOUD_ARROW_DOWN,
             Page::Worktrees => icon::TREE_STRUCTURE,
             Page::Tools => icon::WRENCH,
+            Page::Updates => icon::ARROW_CIRCLE_UP,
             Page::Logging => icon::NOTE,
         }
     }
@@ -68,6 +72,8 @@ pub enum Request {
     RegisterTools,
     /// Show the folder the log file is in.
     OpenLogFolder,
+    /// Ask GitHub for a newer version now.
+    CheckUpdates,
 }
 
 /// The pages share one size, so the window does not jump when switching.
@@ -102,6 +108,7 @@ pub fn show(ui: &mut Ui, page: &mut Page, s: &mut Settings, requests: &mut Vec<R
                 Page::Remotes => remotes(ui, s),
                 Page::Worktrees => worktrees(ui, s),
                 Page::Tools => tools(ui, s, requests),
+                Page::Updates => updates(ui, s, requests),
                 Page::Logging => {}
             });
             if *page == Page::Logging {
@@ -224,6 +231,30 @@ fn worktrees(ui: &mut Ui, s: &mut Settings) {
         "Closing the tab of a linked worktree can remove the worktree too (its branch stays). \
          Ask, or the answer you told it to remember; a worktree with changes always asks.",
     );
+    ui.end_row();
+}
+
+fn updates(ui: &mut Ui, s: &mut Settings, requests: &mut Vec<Request>) {
+    ui.label("Check when Gitout starts");
+    ui.checkbox(&mut s.check_updates, "").on_hover_text(
+        "Ask GitHub whether a newer version of Gitout was released, and offer to install it. \
+         Only the version number is fetched; nothing about you or your repositories is sent.",
+    );
+    ui.end_row();
+    if !s.skipped_version.is_empty() {
+        ui.label("Skipped version");
+        ui.horizontal(|ui| {
+            ui.label(&s.skipped_version);
+            if ui.button("Offer it again").on_hover_text("The next check on startup offers it").clicked() {
+                s.skipped_version.clear();
+            }
+        });
+        ui.end_row();
+    }
+    ui.label(format!("This is Gitout {}", crate::update::current()));
+    if ui.button("Check now").clicked() {
+        requests.push(Request::CheckUpdates);
+    }
     ui.end_row();
 }
 

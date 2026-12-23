@@ -62,6 +62,7 @@ credential helpers, signing and config behave exactly as they do in a terminal.
   it), in your editor or IDE (set it in Settings → Editor and tools)
 - Select text in any diff with the mouse and copy it (Ctrl+C, or right-click > Copy)
 - Dark and light themes, zoom
+- Tells you when a new version is out, and updates itself (Help → About Gitout → Check for updates)
 
 ## Keyboard shortcuts
 
@@ -98,6 +99,12 @@ first time.
 app and choose **Open**. From a terminal, run `/Applications/Gitout.app/Contents/MacOS/gitout`.
 
 Pass repository paths as arguments to open them in tabs: `gitout ~/src/project`.
+
+**Updates:** when it starts, Gitout asks GitHub whether a newer version was released (turn this off in
+Settings → Updates), and Help → About Gitout has **Check for updates**. If there is one, **Update and restart**
+downloads it, checks it against the release's `SHA256SUMS.txt` and replaces the running copy: the binary on
+Linux and Windows, the whole `Gitout.app` on macOS. Gitout needs to be allowed to change the folder it is in;
+otherwise download the new version from the release page.
 
 **Upgrading from Oxigit:** install Gitout as above. On its first start it copies your Oxigit settings (open
 tabs, recent repositories, preferences), and if git is set up to use Oxigit as its diff or merge tool, it offers
