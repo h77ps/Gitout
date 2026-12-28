@@ -318,6 +318,52 @@ fn log_can_show_only_the_history_of_another_branch() {
 }
 
 #[test]
+fn one_branchs_history_includes_its_upstream() {
+    let (t, remote) = with_remote();
+    // someone else pushes two commits to main, and a branch of their own
+    let (_d, other) = clone_of(&remote);
+    let o = other.workdir().to_path_buf();
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git").args(args).current_dir(&o).status().unwrap().success())
+    };
+    for n in ["upstream one", "upstream two"] {
+        std::fs::write(o.join(format!("{n}.txt")), n).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", n]);
+    }
+    git(&["push", "-q", "origin", "main"]);
+    git(&["checkout", "-q", "-b", "theirs"]);
+    std::fs::write(o.join("theirs.txt"), "t").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "only on theirs"]);
+    git(&["push", "-q", "origin", "theirs"]);
+    // and here a local branch of our own
+    t.git(&["branch", "mine"]);
+    t.git(&["checkout", "-q", "mine"]);
+    t.commit_file("mine.txt", "m\n", "only on mine");
+    t.git(&["checkout", "-q", "main"]);
+    t.run(Op::Fetch { remote: None, prune: false });
+    let subjects = |l: &LogData| l.commits.iter().map(|c| c.summary.clone()).collect::<Vec<_>>();
+
+    for only in ["HEAD", "refs/heads/main"] {
+        let log = t.repo.log_with(100, true, Some(only)).unwrap();
+        let got = subjects(&log);
+        assert_eq!(got[..2], [s("upstream two"), s("upstream one")], "{only}: origin/main's new commits: {got:?}");
+        assert!(!got.contains(&s("only on theirs")) && !got.contains(&s("only on mine")), "{only}: {got:?}");
+        assert_eq!(log.graph.len(), log.commits.len());
+        let names: Vec<String> = log.labels.values().flatten().map(|r| r.name.clone()).collect();
+        assert!(names.contains(&s("origin/main")) && names.contains(&s("main")), "{only}: {names:?}");
+    }
+    // with remote branches hidden, the upstream is too
+    let local = subjects(&t.repo.log_with(100, false, Some("HEAD")).unwrap());
+    assert!(!local.contains(&s("upstream one")), "{local:?}");
+    // a branch without an upstream: only its own history
+    let mine = subjects(&t.repo.log_with(100, true, Some("refs/heads/mine")).unwrap());
+    assert_eq!(mine[0], "only on mine");
+    assert!(!mine.contains(&s("upstream one")), "{mine:?}");
+}
+
+#[test]
 fn log_of_unborn_is_empty() {
     let t = TestRepo::empty();
     assert!(t.repo.log(10).unwrap().commits.is_empty());

@@ -308,14 +308,16 @@ fn head_toggle_text(head_only: bool, following: Option<&str>) -> (String, String
         (true, Some(b)) => (
             format!("{b} only"),
             format!(
-                "Showing only the history of {b} (the branch clicked in the sidebar). Click the current branch \
-                 to go back to HEAD's, or here to show every branch"
+                "Showing only the history of {b} (the branch clicked in the sidebar), and of its remote branch \
+                 while remote branches are shown. Click the current branch to go back to HEAD's, or here to \
+                 show every branch"
             ),
         ),
         (true, None) => (
             "HEAD only".into(),
-            "Showing only the history of HEAD (the current branch); click a branch in the sidebar to show \
-             its history instead, or here to show every branch"
+            "Showing only the history of HEAD (the current branch), and of its remote branch (e.g. \
+             origin/main, with commits to pull) while remote branches are shown; click a branch in the \
+             sidebar to show its history instead, or here to show every branch"
                 .into(),
         ),
         (false, _) => ("HEAD only".into(), "Showing every branch: click to show only the history of HEAD".into()),
@@ -329,7 +331,10 @@ fn remote_toggle(ui: &mut Ui, remotes: &mut bool, head_only: bool) {
         .add(crate::theme::toggle_button(egui_phosphor::regular::CLOUD, "Remote branches", *remotes).small())
         .on_hover_text(match (*remotes, head_only) {
             (true, false) => "Showing remote branches: click to hide them and the commits only they reach",
-            (true, true) => "Showing remote branch labels on HEAD's history: click to hide them",
+            (true, true) => {
+                "Showing the current branch's remote branch (its upstream) and remote branch labels: click to \
+                 hide them"
+            }
             (false, _) => "Remote branches are hidden: click to show them",
         });
     if r.clicked() {

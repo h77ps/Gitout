@@ -36,8 +36,9 @@ impl Repo {
 
     /// History of local branches, tags and HEAD, plus remote branches when `remotes` is set. Without
     /// them, commits only remote branches reach are left out, and so are remote branch labels.
-    /// With `only` (`HEAD`, or a ref such as `refs/heads/feature`), only the history of that commit:
-    /// other branches and tags only label its commits. A ref that does not exist is an error.
+    /// With `only` (`HEAD`, or a ref such as `refs/heads/feature`), only the history of that commit,
+    /// and of its upstream when it is a local branch and `remotes` is set: other branches and tags only
+    /// label its commits. A ref that does not exist is an error.
     pub fn log_with(&self, limit: usize, remotes: bool, only: Option<&str>) -> Result<LogData> {
         let repo = self.git2()?;
         let mut walk = repo.revwalk()?;
@@ -61,6 +62,22 @@ impl Repo {
         let mut labels: HashMap<String, Vec<RefLabel>> = HashMap::new();
         let head_ref = repo.head().ok().map(|h| lossy(h.name_bytes()));
         let detached = repo.head_detached().unwrap_or(false);
+        // One local branch's history also shows its upstream's (e.g. origin/main after a fetch: the
+        // commits to pull), as long as remote branches are shown.
+        if remotes {
+            let local = match only {
+                Some("HEAD") if !detached => head_ref.as_deref().and_then(|r| r.strip_prefix("refs/heads/")),
+                Some(r) => r.strip_prefix("refs/heads/"),
+                None => None,
+            };
+            if let Some(name) = local
+                && let Ok(branch) = repo.find_branch(name, git2::BranchType::Local)
+                && let Ok(up) = branch.upstream()
+                && let Ok(c) = up.get().peel_to_commit()
+            {
+                walk.push(c.id())?;
+            }
+        }
 
         for r in repo.references()? {
             let r = r?;

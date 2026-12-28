@@ -195,7 +195,8 @@ fn diffs(ui: &mut Ui, s: &mut Settings) {
 fn history(ui: &mut Ui, s: &mut Settings) {
     ui.label("Show");
     ui.vertical(|ui| {
-        ui.radio_value(&mut s.history_head_only, true, "The current branch");
+        ui.radio_value(&mut s.history_head_only, true, "The current branch")
+            .on_hover_text("And its remote branch (e.g. origin/main) while remote branches are shown");
         ui.radio_value(&mut s.history_head_only, false, "All branches");
     });
     ui.end_row();

@@ -507,6 +507,9 @@ Steps (each a commit; gates after each):
   `Request::FollowBranch` (falls back to HEAD's history when the branch is gone). Checking out the branch
   followed, or deleting it, goes back to HEAD; switching to every branch stops following. Tags still only
   jump to their commit. 3 app tests, one end to end on a real repo.
+- [x] (2026-12-28) One local branch's history also walks its upstream while remote branches are shown, so
+  after a fetch `origin/main` and the commits to pull appear with "HEAD only" (other remote branches still
+  left out; hiding remote branches hides the upstream too). Core test `one_branchs_history_includes_its_upstream`.
 
 ### Dialogs fit the window (2026-12-21)
 - [x] No dialog is bigger than the window it is in (the squash dialog ran off the bottom, buttons and all).
