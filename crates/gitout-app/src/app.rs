@@ -42,8 +42,8 @@ struct CloneJob {
 }
 
 pub struct GitoutApp {
-    settings: Settings,
-    tabs: Vec<RepoTab>,
+    pub(crate) settings: Settings,
+    pub(crate) tabs: Vec<RepoTab>,
     active: usize,
     git_version: Result<String, String>,
     toasts: Vec<(Toast, Instant)>,
@@ -497,7 +497,7 @@ impl GitoutApp {
         });
     }
 
-    fn broadcast_options(&self) {
+    pub(crate) fn broadcast_options(&self) {
         for t in &self.tabs {
             t.send(Request::SetOptions(self.settings.worker_options()));
         }

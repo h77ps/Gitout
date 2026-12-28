@@ -542,6 +542,14 @@ Steps (each a commit; gates after each):
 - [x] A worktree is opened in a tab once it is made (a relative path is taken from the working folder, as git
   does); not when making it fails.
 
+### README with screenshots (2026-12-28)
+- [x] README rewritten: centred icon, badges, hero screenshot, a short tour (Changes, side by side, merge tool,
+  light theme), then the full feature list. Screenshots in `docs/screenshots/`, rendered headlessly by
+  `scripts/screenshots/take.sh`: `demo.sh` builds a made-up "tidepool" project (fictional authors), and the
+  ignored test `screenshots::readme_screenshots` drives the real app with egui_kittest (wgpu; Mesa's lavapipe
+  works) and composites the transparent background over the panel colour. Run it again after UI changes.
+- [x] The history's graph column header shows an icon when one or two lanes leave no room for "Graph".
+
 ### Mouse back button (2026-12-28)
 - [x] The mouse's back button (egui `PointerButton::Extra1`) does what Back does in the diff tool and the merge
   tool (which still asks first when the result is unsaved): `views::mouse_back`. 2 tests. Not yet tried with

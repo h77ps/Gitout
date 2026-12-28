@@ -11,6 +11,8 @@ mod highlight;
 mod logging;
 mod merge_state;
 mod migrate;
+#[cfg(test)]
+mod screenshots;
 mod settings;
 mod settings_ui;
 mod standalone;

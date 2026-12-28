@@ -397,7 +397,12 @@ fn rows(
     builder
         .header(20.0, |mut h| {
             h.col(|ui| {
-                ui.strong("Graph");
+                // one or two lanes leave no room for the word: "Gr…" reads as a mistake
+                if ui.available_width() >= 46.0 {
+                    ui.strong("Graph");
+                } else {
+                    ui.strong(egui_phosphor::regular::GIT_COMMIT).on_hover_text("Graph");
+                }
             });
             h.col(|ui| {
                 ui.strong("Description");

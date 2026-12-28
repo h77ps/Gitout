@@ -36,3 +36,5 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate-flate
 winresource = "0.1"
 
 [dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot", "eframe"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
