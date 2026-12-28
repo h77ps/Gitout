@@ -41,7 +41,7 @@ pub fn show(ui: &mut Ui, state: &mut Option<MergeToolState>, actions: &mut Vec<A
                 ui.colored_label(theme::ERROR, format!("{}  {e}", icon::WARNING));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Back").clicked() {
+                    if ui.button("Back").clicked() || super::mouse_back(ui) {
                         actions.push(Action::CloseMergeTool);
                     }
                     if external && ui.button("Open in external merge tool").clicked() {
@@ -238,7 +238,10 @@ fn left_tools(
     actions: &mut Vec<Action>,
 ) {
     let label = |text: &'static str| if compact { "" } else { text };
-    if ui.add(theme::tool_button(icon::ARROW_LEFT, label("Back"))).on_hover_text("Close the merge tool").clicked() {
+    let back = ui
+        .add(theme::tool_button(icon::ARROW_LEFT, label("Back")))
+        .on_hover_text("Close the merge tool (or the mouse's back button)");
+    if back.clicked() || (super::mouse_back(ui) && !tool.confirm_close) {
         close(tool, actions);
     }
     ui.separator();
@@ -774,6 +777,38 @@ mod tests {
         assert!(t.confirm_close);
         assert_eq!(t.switch_to.as_deref(), Some("g.txt"));
         assert!(frame(&ctx, &mut st, vec![]).is_empty(), "the question is shown, nothing done yet");
+    }
+
+    /// The mouse's back button (the side button under the thumb), pressed and released.
+    fn mouse_back() -> Vec<egui::Event> {
+        [true, false]
+            .map(|pressed| egui::Event::PointerButton {
+                pos: Pos2::new(500.0, 300.0),
+                button: egui::PointerButton::Extra1,
+                pressed,
+                modifiers: Modifiers::NONE,
+            })
+            .to_vec()
+    }
+
+    #[test]
+    fn the_mouse_back_button_closes_the_merge_tool_asking_first_when_unsaved() {
+        let ctx = egui::Context::default();
+        let mut st = loaded();
+        frame(&ctx, &mut st, vec![]);
+        let actions = frame(&ctx, &mut st, mouse_back());
+        assert!(matches!(actions.as_slice(), [Action::CloseMergeTool]), "{actions:?}");
+        let mut st = loaded();
+        frame(&ctx, &mut st, vec![]);
+        tool(&mut st).state.take_all(Side::Ours, 1.0);
+        assert!(frame(&ctx, &mut st, mouse_back()).is_empty(), "unsaved: it asks first");
+        assert!(tool(&mut st).confirm_close);
+        let mut failed = Some(MergeToolState {
+            tool: Some(Err("deleted".into())),
+            ..MergeToolState::new("f".into(), View::Changes)
+        });
+        let actions = frame(&ctx, &mut failed, mouse_back());
+        assert!(matches!(actions.as_slice(), [Action::CloseMergeTool]), "{actions:?}");
     }
 
     #[test]

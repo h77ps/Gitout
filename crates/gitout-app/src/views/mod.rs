@@ -24,3 +24,9 @@ pub fn open_in_editor_item(ui: &mut egui::Ui, path: &str, actions: &mut Vec<crat
         ui.close();
     }
 }
+
+/// Whether the mouse's back button (the side button under the thumb) was pressed this frame: it does what a
+/// Back button on screen does.
+pub fn mouse_back(ui: &egui::Ui) -> bool {
+    ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1))
+}

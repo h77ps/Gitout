@@ -76,6 +76,7 @@ credential helpers, signing and config behave exactly as they do in a terminal.
 | Ctrl+O / Ctrl+W / Ctrl+Tab | Open repository / close tab / next tab |
 | Ctrl+L | Git commands panel |
 | Ctrl+Shift+E | Open the folder in your editor |
+| Mouse back button | Back, out of the diff or merge tool |
 
 On macOS use Cmd for Ctrl, except in the three view keys at the top, which use the Control key (Cmd+H and
 Cmd+\` belong to macOS).

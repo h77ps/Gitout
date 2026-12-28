@@ -109,7 +109,10 @@ fn cell<'a>(
 
 fn toolbar(ui: &mut Ui, st: &mut DiffToolState, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        if ui.add(theme::tool_button(icon::ARROW_LEFT, "Back")).on_hover_text("Close the diff tool").clicked() {
+        let back = ui
+            .add(theme::tool_button(icon::ARROW_LEFT, "Back"))
+            .on_hover_text("Close the diff tool (or the mouse's back button)");
+        if back.clicked() || super::mouse_back(ui) {
             actions.push(Action::CloseDiffTool);
         }
         ui.separator();
@@ -182,6 +185,27 @@ mod tests {
 
     fn f7(modifiers: Modifiers) -> egui::Event {
         egui::Event::Key { key: Key::F7, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    /// The mouse's back button (the side button under the thumb), pressed and released.
+    fn mouse_back() -> Vec<egui::Event> {
+        [true, false]
+            .map(|pressed| egui::Event::PointerButton {
+                pos: Pos2::new(500.0, 300.0),
+                button: egui::PointerButton::Extra1,
+                pressed,
+                modifiers: Modifiers::NONE,
+            })
+            .to_vec()
+    }
+
+    #[test]
+    fn the_mouse_back_button_closes_the_diff_tool() {
+        let ctx = egui::Context::default();
+        let mut st = Some(DiffToolState::new(DiffTarget::Unstaged, "f.txt".into(), View::History));
+        assert!(frame(&ctx, &mut st, vec![]).is_empty());
+        let actions = frame(&ctx, &mut st, mouse_back());
+        assert!(matches!(actions.as_slice(), [Action::CloseDiffTool]), "{actions:?}");
     }
 
     #[test]

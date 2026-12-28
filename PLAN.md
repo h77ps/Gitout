@@ -542,6 +542,11 @@ Steps (each a commit; gates after each):
 - [x] A worktree is opened in a tab once it is made (a relative path is taken from the working folder, as git
   does); not when making it fails.
 
+### Mouse back button (2026-12-28)
+- [x] The mouse's back button (egui `PointerButton::Extra1`) does what Back does in the diff tool and the merge
+  tool (which still asks first when the result is unsaved): `views::mouse_back`. 2 tests. Not yet tried with
+  a real mouse.
+
 ### Update check and self-update (2026-12-23)
 - [x] `update.rs`: `fetch_latest` asks `api.github.com/repos/h77ps/Gitout/releases/latest` (ureq; rustls with the
   ring provider, since aws-lc needs CMake and does not cross-build with MinGW; User-Agent `Gitout/<version>`
