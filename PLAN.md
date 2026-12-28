@@ -548,8 +548,10 @@ Steps (each a commit; gates after each):
   rebuilt every dependency. CI now pins Rust (`RUST_VERSION` in ci.yml and release.yml, kept in step) and
   builds with `line-tables-only` debug info for a smaller cache. Only master saves caches, to stay under
   GitHub's 10 GB.
-- [ ] Note: CI tests Windows with MSVC, the release ships the MinGW cross-build, so CI can't catch a crash
-  like 0.18.0's. A smoke run of the release exe on a Windows runner would.
+- [x] CI tests Windows with MSVC, but the release ships the MinGW cross-build, so CI couldn't catch a crash
+  like 0.18.0's. The release workflow's `windows-smoke` job now runs the built `gitout.exe --version` on a
+  Windows runner, and publishing waits for it. `--version` (or `-V`) alone prints "Gitout x.y.z" and exits
+  without a window (test in main.rs).
 
 ### 0.18.0 crashed on Windows: release Rust pinned (2026-12-28)
 - [x] 0.18.0 for Windows died before `main` logged anything (0xC0000005 in Event Viewer); 0.17.0 runs. The code

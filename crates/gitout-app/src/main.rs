@@ -47,6 +47,12 @@ fn main() -> eframe::Result {
         }
         None => {}
     }
+    // Prints the version and exits without a window; the release workflow runs this on Windows to check that
+    // the cross-built exe starts at all (0.18.0 crashed before main).
+    if wants_version(&args) {
+        println!("Gitout {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     // after the helper modes: git runs those, often, and they handle passwords
     match logging::dir().and_then(|d| logging::init(&d)) {
         Some(path) => log::info!(
@@ -91,4 +97,28 @@ fn main() -> eframe::Result {
         Err(e) => log::error!("Gitout stopped: {e}"),
     }
     result
+}
+
+/// `gitout --version` (or `-V`) as the only argument.
+fn wants_version(args: &[String]) -> bool {
+    args.len() == 2 && matches!(args[1].as_str(), "--version" | "-V")
+}
+
+#[cfg(test)]
+mod main_tests {
+    use super::wants_version;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        std::iter::once("gitout").chain(a.iter().copied()).map(String::from).collect()
+    }
+
+    #[test]
+    fn version_flag_alone_prints_the_version_and_nothing_else_does() {
+        assert!(wants_version(&args(&["--version"])));
+        assert!(wants_version(&args(&["-V"])));
+        assert!(!wants_version(&args(&[])));
+        assert!(!wants_version(&args(&["/some/repo"])));
+        // a repository path after it still opens the app, as before
+        assert!(!wants_version(&args(&["--version", "/some/repo"])));
+    }
 }
