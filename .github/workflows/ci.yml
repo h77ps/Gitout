@@ -6,6 +6,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keep in step with release.yml. A pinned Rust keeps the build cache: a new stable would make every job
+  # rebuild all dependencies (about 25 minutes instead of 4). Move it up on purpose, in both files.
+  RUST_VERSION: 1.100.1
+  # Line numbers in backtraces, but no full debug info: faster cold builds and a smaller cache, so GitHub's
+  # 10 GB cache limit doesn't evict it.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   test:
@@ -16,10 +22,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only master saves; other branches and pull requests reuse its cache without adding their own
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Install Linux GUI dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libwayland-dev

@@ -27,6 +27,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keep in step with ci.yml; see the note at the toolchain steps.
+  RUST_VERSION: 1.100.1
 
 # one release at a time
 concurrency:
@@ -59,7 +61,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         if: github.event_name == 'workflow_dispatch' && (inputs.version != '' || inputs.release != 'build only')
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
       # Clippy and the tests take most of this job. When CI already passed on the commit being released,
       # they are skipped; otherwise (CI failed, still running, or never ran) they run here as before.
@@ -130,7 +132,7 @@ jobs:
       # from the new version has been run on Windows.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-pc-windows-gnu
       # Caches are kept per branch: runs from Actions > Run workflow (on master) reuse each other's, a pushed
       # tag can only use master's.
@@ -178,7 +180,7 @@ jobs:
       # from the new version has been run on Windows.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ env.RUST_VERSION }}
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - name: Build the universal app

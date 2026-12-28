@@ -542,6 +542,15 @@ Steps (each a commit; gates after each):
 - [x] A worktree is opened in a tab once it is made (a relative path is taken from the working folder, as git
   does); not when making it fails.
 
+### Faster CI (2026-12-28)
+- [x] CI takes about 4 minutes with a warm cache: Linux 1.5, Windows and the Intel Mac about 4 each. The 25-37
+  minute runs were cold: the cache key includes the Rust version, and a new stable (1.101.0 on 2026-12-22)
+  rebuilt every dependency. CI now pins Rust (`RUST_VERSION` in ci.yml and release.yml, kept in step) and
+  builds with `line-tables-only` debug info for a smaller cache. Only master saves caches, to stay under
+  GitHub's 10 GB.
+- [ ] Note: CI tests Windows with MSVC, the release ships the MinGW cross-build, so CI can't catch a crash
+  like 0.18.0's. A smoke run of the release exe on a Windows runner would.
+
 ### 0.18.0 crashed on Windows: release Rust pinned (2026-12-28)
 - [x] 0.18.0 for Windows died before `main` logged anything (0xC0000005 in Event Viewer); 0.17.0 runs. The code
   between them doesn't touch startup, but the release build moved from Rust 1.100.1 to 1.101.0 (released
