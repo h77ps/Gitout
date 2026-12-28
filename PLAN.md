@@ -542,6 +542,17 @@ Steps (each a commit; gates after each):
 - [x] A worktree is opened in a tab once it is made (a relative path is taken from the working folder, as git
   does); not when making it fails.
 
+### 0.18.0 crashed on Windows: release Rust pinned (2026-12-28)
+- [x] 0.18.0 for Windows died before `main` logged anything (0xC0000005 in Event Viewer); 0.17.0 runs. The code
+  between them doesn't touch startup, but the release build moved from Rust 1.100.1 to 1.101.0 (released
+  2026-12-22) with the runner's MinGW (GCC 10.3). The release workflow now pins Rust 1.100.1. CI stays on
+  stable.
+- [x] Tried on Windows: local builds of 0.18.0 with Rust 1.100.1 and with 1.101.0, both linked with Fedora's
+  MinGW (GCC 16), both start. So the crash needs Rust 1.101 together with the runner's old MinGW.
+- [ ] Release 0.18.1 with the pin.
+- [ ] To unpin: link the Windows build with a newer MinGW on the runner (or build it on Windows), and run that
+  build on Windows first.
+
 ### README with screenshots (2026-12-28)
 - [x] README rewritten: centred icon, badges, hero screenshot, a short tour (Changes, side by side, merge tool,
   light theme), then the full feature list. Screenshots in `docs/screenshots/`, rendered headlessly by
