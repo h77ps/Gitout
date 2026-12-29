@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "gitout"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1615,7 +1615,7 @@ dependencies = [
 
 [[package]]
 name = "gitout-core"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "git2",
  "serde",
