@@ -5,9 +5,9 @@ use gitout_core::model::{CommitInfo, DiffTarget};
 
 use crate::settings::Settings;
 use crate::tab::{Action, CompareState, View};
-use crate::theme;
 use crate::util;
 use crate::views::diff::{self, DiffMode};
+use crate::views::file_list::FileList;
 
 pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &mut Settings, actions: &mut Vec<Action>) {
     let Some(state) = compare.as_mut() else {
@@ -44,42 +44,37 @@ pub fn show(ui: &mut Ui, compare: &mut Option<CompareState>, settings: &mut Sett
                 actions,
             );
             ui.separator();
-            ui.strong(format!("{} file(s) changed", data.files.len())).on_hover_text(if data.merge_base.is_some() {
+            let title = format!("{} file(s) changed", data.files.len());
+            let hover = if data.merge_base.is_some() {
                 "Changes since the common ancestor (what merging would bring in)"
             } else {
                 "Unrelated histories: direct difference between the two trees"
-            });
-            for (i, f) in data.files.iter().enumerate() {
-                let (a, r) = f.diff.added_removed();
-                let r = ui.horizontal(|ui| {
-                    theme::kind_badge(ui, f.diff.kind);
-                    let resp = ui.add(egui::Button::selectable(*selected_file == i, f.diff.path.as_str()).truncate());
-                    ui.weak(format!("+{a} -{r}"));
-                    resp
-                });
-                if r.inner.clicked() {
-                    *selected_file = i;
+            };
+            let list = FileList {
+                salt: "compare",
+                files: &data.files,
+                selected: selected_file,
+                tree: &mut settings.commit_files_tree,
+            };
+            list.show(ui, &title, Some(hover), |ui, f| {
+                let from = data.merge_base.clone().unwrap_or_else(|| data.base.clone());
+                let target = DiffTarget::Range { from, to: data.other.clone() };
+                if f.diff.kind != gitout_core::model::ChangeKind::Deleted {
+                    crate::views::open_in_editor_item(ui, &f.diff.path, actions);
                 }
-                r.inner.context_menu(|ui| {
-                    let from = data.merge_base.clone().unwrap_or_else(|| data.base.clone());
-                    let target = DiffTarget::Range { from, to: data.other.clone() };
-                    if f.diff.kind != gitout_core::model::ChangeKind::Deleted {
-                        crate::views::open_in_editor_item(ui, &f.diff.path, actions);
-                    }
-                    if ui.button("Open in diff tool").clicked() {
-                        actions.push(Action::DiffTool { target: target.clone(), path: f.diff.path.clone() });
-                        ui.close();
-                    }
-                    if ui.button("Open in external diff tool").clicked() {
-                        actions.push(Action::ExternalDiffTool { target, path: f.diff.path.clone() });
-                        ui.close();
-                    }
-                    if ui.button("Copy path").clicked() {
-                        actions.push(Action::Copy(f.diff.path.clone()));
-                        ui.close();
-                    }
-                });
-            }
+                if ui.button("Open in diff tool").clicked() {
+                    actions.push(Action::DiffTool { target: target.clone(), path: f.diff.path.clone() });
+                    ui.close();
+                }
+                if ui.button("Open in external diff tool").clicked() {
+                    actions.push(Action::ExternalDiffTool { target, path: f.diff.path.clone() });
+                    ui.close();
+                }
+                if ui.button("Copy path").clicked() {
+                    actions.push(Action::Copy(f.diff.path.clone()));
+                    ui.close();
+                }
+            });
         });
     });
     egui::CentralPanel::default_margins().show(ui, |ui| match data.files.get(*selected_file) {

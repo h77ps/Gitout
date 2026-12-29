@@ -37,6 +37,8 @@ pub struct Settings {
     pub merge_tool: String,
     /// Show working-copy changes grouped by folder instead of as a flat list.
     pub changes_tree: bool,
+    /// Show the files a commit (or a comparison) changed grouped by folder instead of as a flat list.
+    pub commit_files_tree: bool,
     /// Show diff panes side by side instead of unified.
     pub diff_side_by_side: bool,
     /// Wrap long lines in diffs instead of scrolling sideways.
@@ -142,6 +144,7 @@ impl Default for Settings {
             diff_tool: String::new(),
             merge_tool: String::new(),
             changes_tree: false,
+            commit_files_tree: false,
             diff_side_by_side: false,
             diff_wrap: false,
             history_remotes: true,
@@ -236,6 +239,15 @@ mod tests {
         s.add_recent(Path::new("/r10"));
         assert_eq!(s.recent[0], PathBuf::from("/r10"));
         assert_eq!(s.recent.iter().filter(|p| p.as_path() == Path::new("/r10")).count(), 1);
+    }
+
+    #[test]
+    fn the_commit_files_layout_is_saved_and_older_settings_default_to_a_list() {
+        let s = Settings { commit_files_tree: true, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(back.commit_files_tree);
+        let old: Settings = serde_json::from_str(r#"{"changes_tree": true}"#).unwrap();
+        assert!(old.changes_tree && !old.commit_files_tree);
     }
 
     #[test]

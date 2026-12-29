@@ -203,6 +203,14 @@ fn history(ui: &mut Ui, s: &mut Settings) {
     ui.label("Remote branches");
     ui.checkbox(&mut s.history_remotes, "").on_hover_text("Include remote branches, their commits and labels");
     ui.end_row();
+    ui.label("A commit's files");
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut s.commit_files_tree, false, "List");
+        ui.radio_value(&mut s.commit_files_tree, true, "Tree");
+    })
+    .response
+    .on_hover_text("In a commit's details and in Compare; also switched above the list");
+    ui.end_row();
     ui.label("Commits loaded");
     ui.add(egui::DragValue::new(&mut s.log_limit).range(100..=200_000).speed(100))
         .on_hover_text("More are loaded when you scroll to the end");

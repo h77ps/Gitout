@@ -2,6 +2,7 @@ pub mod changes;
 pub mod compare;
 pub mod diff;
 pub mod difftool;
+pub mod file_list;
 pub mod history;
 pub mod merge;
 pub mod rebase;

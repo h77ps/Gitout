@@ -14,6 +14,7 @@ use crate::tab::{Action, CommitDetail, RepoTab};
 use crate::theme;
 use crate::util;
 use crate::views::diff::{self, DiffMode};
+use crate::views::file_list::FileList;
 
 const LANE_W: f32 = 14.0;
 const MAX_LANES: usize = 24;
@@ -634,42 +635,31 @@ fn detail(ui: &mut Ui, tab: &mut RepoTab, settings: &mut Settings, actions: &mut
                 ui.add(egui::Label::new(body).wrap());
             }
             ui.separator();
-            ui.strong(format!("{} file(s) changed", files.len()));
-            for (i, f) in files.iter().enumerate() {
-                let (a, r) = f.diff.added_removed();
-                let r = ui.horizontal(|ui| {
-                    theme::kind_badge(ui, f.diff.kind);
-                    let resp = ui.add(egui::Button::selectable(*selected_file == i, f.diff.path.as_str()).truncate());
-                    ui.weak(format!("+{a} -{r}"));
-                    resp
-                });
-                if r.inner.clicked() {
-                    *selected_file = i;
+            let title = format!("{} file(s) changed", files.len());
+            let list =
+                FileList { salt: "commit", files, selected: selected_file, tree: &mut settings.commit_files_tree };
+            list.show(ui, &title, None, |ui, f| {
+                if ui.button("Checkout this version of the file").clicked() {
+                    actions.push(Action::Run(Op::CheckoutFileAt { rev: info.id.clone(), path: f.diff.path.clone() }));
+                    ui.close();
                 }
-                r.inner.context_menu(|ui| {
-                    if ui.button("Checkout this version of the file").clicked() {
-                        actions
-                            .push(Action::Run(Op::CheckoutFileAt { rev: info.id.clone(), path: f.diff.path.clone() }));
-                        ui.close();
-                    }
-                    let target = DiffTarget::Commit(info.id.clone());
-                    if f.diff.kind != gitout_core::model::ChangeKind::Deleted {
-                        crate::views::open_in_editor_item(ui, &f.diff.path, actions);
-                    }
-                    if ui.button("Open in diff tool").clicked() {
-                        actions.push(Action::DiffTool { target: target.clone(), path: f.diff.path.clone() });
-                        ui.close();
-                    }
-                    if ui.button("Open in external diff tool").clicked() {
-                        actions.push(Action::ExternalDiffTool { target, path: f.diff.path.clone() });
-                        ui.close();
-                    }
-                    if ui.button("Copy path").clicked() {
-                        actions.push(Action::Copy(f.diff.path.clone()));
-                        ui.close();
-                    }
-                });
-            }
+                let target = DiffTarget::Commit(info.id.clone());
+                if f.diff.kind != gitout_core::model::ChangeKind::Deleted {
+                    crate::views::open_in_editor_item(ui, &f.diff.path, actions);
+                }
+                if ui.button("Open in diff tool").clicked() {
+                    actions.push(Action::DiffTool { target: target.clone(), path: f.diff.path.clone() });
+                    ui.close();
+                }
+                if ui.button("Open in external diff tool").clicked() {
+                    actions.push(Action::ExternalDiffTool { target, path: f.diff.path.clone() });
+                    ui.close();
+                }
+                if ui.button("Copy path").clicked() {
+                    actions.push(Action::Copy(f.diff.path.clone()));
+                    ui.close();
+                }
+            });
         });
     });
     egui::CentralPanel::default_margins().show(ui, |ui| match files.get(*selected_file) {

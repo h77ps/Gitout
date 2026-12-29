@@ -542,6 +542,13 @@ Steps (each a commit; gates after each):
 - [x] A worktree is opened in a tab once it is made (a relative path is taken from the working folder, as git
   does); not when making it fails.
 
+### A commit's files as a tree (2026-12-29)
+- [x] History's commit details and Compare list the changed files flat or as a folder tree. The List/Tree
+  switch sits beside "N file(s) changed", and in the History settings page. It is saved in the settings
+  (`commit_files_tree`), so it stays across branches, commits and restarts. Folders collapse by a click and
+  stay closed from one commit to the next (keyed by path); as a tree there are Expand all and Collapse all.
+  Shared code in `views/file_list.rs`, kittest tests; settings round trip test.
+
 ### Tab close button beside its tab (2026-12-29)
 - [x] A tab's close button sat about as far from its own tab's text as from the next tab, so it looked like it
   belonged to the next one. The button is now tucked against its tab, with less padding round the icon
