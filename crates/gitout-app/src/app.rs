@@ -41,6 +41,11 @@ struct CloneJob {
     progress: String,
 }
 
+/// Space between a tab and its close button (negative: into the tab's own padding).
+const TAB_CLOSE_GAP: f32 = -2.0;
+/// The close button's padding on each side of its icon.
+const TAB_CLOSE_PADDING: f32 = 3.0;
+
 pub struct GitoutApp {
     pub(crate) settings: Settings,
     pub(crate) tabs: Vec<RepoTab>,
@@ -550,6 +555,9 @@ impl GitoutApp {
             for (i, t) in self.tabs.iter().enumerate() {
                 let pinned = self.settings.pinned_tabs.contains(&t.path);
                 let label = if pinned { format!("{}  {}", icon::PUSH_PIN, t.name) } else { t.name.clone() };
+                // egui puts the spacing after a widget when it adds it: this is the gap before the close button,
+                // which is tucked against its tab so it reads as that tab's and not the next one's
+                ui.spacing_mut().item_spacing.x = if pinned { 8.0 } else { TAB_CLOSE_GAP };
                 let r = ui
                     .add(
                         egui::Button::selectable(i == self.active, label)
@@ -608,16 +616,17 @@ impl GitoutApp {
                     }
                 });
                 let mut tab_rect = r.rect;
-                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().item_spacing.x = 8.0;
                 if !pinned {
+                    ui.spacing_mut().button_padding.x = TAB_CLOSE_PADDING;
                     let x = ui.add(theme::tool_button(icon::X, "").small()).on_hover_text("Close");
+                    ui.spacing_mut().button_padding.x = theme::BUTTON_PADDING_X;
                     if x.clicked() {
                         close = Some(i);
                     }
                     tab_rect = tab_rect.union(x.rect);
                 }
                 rects.push(tab_rect);
-                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.add_space(6.0);
             }
             if ui.add(theme::tool_button(icon::PLUS, "")).on_hover_text("Open repository").clicked() {
@@ -1394,5 +1403,40 @@ mod tests {
         assert_eq!(repo_name_from_url("https://example.com/a/b/"), "b");
         assert_eq!(repo_name_from_url("/local/path/repo"), "repo");
         assert_eq!(repo_name_from_url(""), "repo");
+    }
+}
+
+#[cfg(test)]
+mod tab_strip_tests {
+    use super::GitoutApp;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    fn repo(parent: &std::path::Path, name: &str) -> std::path::PathBuf {
+        let dir = parent.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = std::process::Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap();
+        assert!(ok.success());
+        dir
+    }
+
+    #[test]
+    fn a_tabs_close_button_sits_nearer_its_own_tab_than_the_next() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repos = vec![repo(tmp.path(), "first"), repo(tmp.path(), "second")];
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(900.0, 300.0))
+            .build_eframe(move |cc| GitoutApp::new(cc, repos, false));
+        h.run_steps(4);
+        let first = h.get_by_label("first").rect();
+        let second = h.get_by_label("second").rect();
+        let close = h.get_all_by_label(egui_phosphor::regular::X).map(|n| n.rect()).collect::<Vec<_>>();
+        let close = close.iter().find(|r| r.left() > first.left() && r.right() < second.left()).unwrap();
+        // what the eye sees: from the end of the tab's text to the icon, and from the icon to the next tab's
+        // text (buttons pad their text on both sides)
+        let pad = crate::theme::BUTTON_PADDING_X;
+        let before = close.center().x - (first.right() - pad);
+        let after = (second.left() + pad) - close.center().x;
+        assert!(after >= 2.0 * before, "the icon is {before} pt from its tab's text, {after} pt from the next");
     }
 }

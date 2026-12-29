@@ -143,3 +143,18 @@ fn readme_screenshots() {
     });
     save(&mut h, &out, "merge");
 }
+
+#[test]
+#[ignore = "a close-up of the tab strip, for checking its spacing"]
+fn tab_strip_shot() {
+    let demo = PathBuf::from(std::env::var("GITOUT_DEMO").expect("GITOUT_DEMO"));
+    let out = PathBuf::from(std::env::var("GITOUT_SHOTS").expect("GITOUT_SHOTS"));
+    std::fs::create_dir_all(&out).unwrap();
+    let repos = vec![demo.join("tidepool"), demo.join("tidepool-merge")];
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(700.0, 120.0))
+        .with_pixels_per_point(2.0)
+        .build_eframe(move |cc| GitoutApp::new(cc, repos, false));
+    wait(&mut h, "the repositories to load", |a| a.tabs.len() == 2 && a.tabs.iter().all(|t| t.snapshot.is_some()));
+    save(&mut h, &out, "tabs");
+}

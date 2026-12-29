@@ -222,7 +222,7 @@ pub fn style(dark: bool) -> egui::Style {
 
     let sp = &mut style.spacing;
     sp.item_spacing = egui::vec2(8.0, 5.0);
-    sp.button_padding = egui::vec2(8.0, 3.0);
+    sp.button_padding = egui::vec2(BUTTON_PADDING_X, 3.0);
     sp.interact_size.y = 22.0;
     sp.menu_margin = Margin::same(6);
     sp.window_margin = Margin::same(14);
@@ -302,6 +302,9 @@ pub fn primary_button<'a>(ui: &egui::Ui, text: impl Into<egui::WidgetText>) -> e
 }
 
 /// A toolbar button: no frame until hovered.
+/// Buttons' padding left and right of their text.
+pub const BUTTON_PADDING_X: f32 = 8.0;
+
 pub fn tool_button<'a>(icon: &str, label: &str) -> egui::Button<'a> {
     let text = if label.is_empty() { icon.to_string() } else { format!("{icon}  {label}") };
     egui::Button::new(text).frame_when_inactive(false)

@@ -542,6 +542,14 @@ Steps (each a commit; gates after each):
 - [x] A worktree is opened in a tab once it is made (a relative path is taken from the working folder, as git
   does); not when making it fails.
 
+### Tab close button beside its tab (2026-12-29)
+- [x] A tab's close button sat about as far from its own tab's text as from the next tab, so it looked like it
+  belonged to the next one. The button is now tucked against its tab, with less padding round the icon
+  (`TAB_CLOSE_GAP`, `TAB_CLOSE_PADDING` in app.rs). The gap after a widget is fixed when that widget is added,
+  so the tab's own spacing sets the gap before its button. A kittest layout test checks that the icon is at
+  least twice as far from the next tab's text as from its own. The ignored `screenshots::tab_strip_shot`
+  renders a close-up.
+
 ### Faster CI (2026-12-28)
 - [x] CI takes about 4 minutes with a warm cache: Linux 1.5, Windows and the Intel Mac about 4 each. The 25-37
   minute runs were cold: the cache key includes the Rust version, and a new stable (1.101.0 on 2026-12-22)
