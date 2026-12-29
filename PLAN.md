@@ -549,12 +549,12 @@ Steps (each a commit; gates after each):
   stay closed from one commit to the next (keyed by path); as a tree there are Expand all and Collapse all.
   Shared code in `views/file_list.rs`, kittest tests; settings round trip test.
 
-### Tab close button beside its tab (2026-12-29)
+### Tab close button inside its tab (2026-12-29)
 - [x] A tab's close button sat about as far from its own tab's text as from the next tab, so it looked like it
-  belonged to the next one. The button is now tucked against its tab, with less padding round the icon
-  (`TAB_CLOSE_GAP`, `TAB_CLOSE_PADDING` in app.rs). The gap after a widget is fixed when that widget is added,
-  so the tab's own spacing sets the gap before its button. A kittest layout test checks that the icon is at
-  least twice as far from the next tab's text as from its own. The ignored `screenshots::tab_strip_shot`
+  belonged to the next one. It now sits inside the tab, after the name, as the pin icon does: an egui
+  `Atom::custom` slot in the tab button (`TAB_CLOSE_SIZE`), with the ✕ placed over it, so a click there closes
+  rather than selects. Unselected tabs now show their (faint) frame too, so a tab's edges are visible. A
+  kittest layout test checks that each tab's ✕ is inside that tab. The ignored `screenshots::tab_strip_shot`
   renders a close-up.
 
 ### Faster CI (2026-12-28)

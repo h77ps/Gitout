@@ -41,10 +41,8 @@ struct CloneJob {
     progress: String,
 }
 
-/// Space between a tab and its close button (negative: into the tab's own padding).
-const TAB_CLOSE_GAP: f32 = -2.0;
-/// The close button's padding on each side of its icon.
-const TAB_CLOSE_PADDING: f32 = 3.0;
+/// The slot a tab leaves for its close button, after its name.
+const TAB_CLOSE_SIZE: f32 = 14.0;
 
 pub struct GitoutApp {
     pub(crate) settings: Settings,
@@ -552,22 +550,27 @@ impl GitoutApp {
         let mut rects = Vec::new();
         let mut dragging = None;
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             for (i, t) in self.tabs.iter().enumerate() {
                 let pinned = self.settings.pinned_tabs.contains(&t.path);
                 let label = if pinned { format!("{}  {}", icon::PUSH_PIN, t.name) } else { t.name.clone() };
-                // egui puts the spacing after a widget when it adds it: this is the gap before the close button,
-                // which is tucked against its tab so it reads as that tab's and not the next one's
-                ui.spacing_mut().item_spacing.x = if pinned { 8.0 } else { TAB_CLOSE_GAP };
-                let r = ui
-                    .add(
-                        egui::Button::selectable(i == self.active, label)
-                            .min_size(egui::vec2(0.0, 26.0))
-                            .sense(egui::Sense::click_and_drag()),
-                    )
-                    .on_hover_text(match t.current_branch() {
-                        Some(b) => format!("{}\n{} {b}", t.path.display(), icon::GIT_BRANCH),
-                        None => t.path.display().to_string(),
-                    });
+                // the close button goes inside the tab, after its name, in a slot the tab leaves for it
+                let close_slot = egui::IdSalt::new(("tab_close", i));
+                let atoms = if pinned {
+                    egui::Atoms::new(label)
+                } else {
+                    egui::Atoms::new((label, egui::Atom::custom(close_slot, egui::Vec2::splat(TAB_CLOSE_SIZE))))
+                };
+                let tab = egui::Button::selectable(i == self.active, atoms)
+                    .frame_when_inactive(true)
+                    .min_size(egui::vec2(0.0, 26.0))
+                    .sense(egui::Sense::click_and_drag())
+                    .atom_ui(ui);
+                let slot = tab.rect(close_slot);
+                let r = tab.response.on_hover_text(match t.current_branch() {
+                    Some(b) => format!("{}\n{} {b}", t.path.display(), icon::GIT_BRANCH),
+                    None => t.path.display().to_string(),
+                });
                 if r.clicked() || r.drag_started() {
                     self.active = i;
                 }
@@ -615,19 +618,14 @@ impl GitoutApp {
                         ui.close();
                     }
                 });
-                let mut tab_rect = r.rect;
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if !pinned {
-                    ui.spacing_mut().button_padding.x = TAB_CLOSE_PADDING;
-                    let x = ui.add(theme::tool_button(icon::X, "").small()).on_hover_text("Close");
-                    ui.spacing_mut().button_padding.x = theme::BUTTON_PADDING_X;
+                if let Some(slot) = slot {
+                    // placed over the tab, so a click here closes rather than selects
+                    let x = ui.place(slot.expand(2.0), theme::tool_button(icon::X, "").small()).on_hover_text("Close");
                     if x.clicked() {
                         close = Some(i);
                     }
-                    tab_rect = tab_rect.union(x.rect);
                 }
-                rects.push(tab_rect);
-                ui.add_space(6.0);
+                rects.push(r.rect);
             }
             if ui.add(theme::tool_button(icon::PLUS, "")).on_hover_text("Open repository").clicked() {
                 let ctx = ui.ctx().clone();
@@ -1421,7 +1419,7 @@ mod tab_strip_tests {
     }
 
     #[test]
-    fn a_tabs_close_button_sits_nearer_its_own_tab_than_the_next() {
+    fn a_tabs_close_button_is_inside_its_tab() {
         let tmp = tempfile::tempdir().unwrap();
         let repos = vec![repo(tmp.path(), "first"), repo(tmp.path(), "second")];
         let mut h = Harness::builder()
@@ -1430,13 +1428,26 @@ mod tab_strip_tests {
         h.run_steps(4);
         let first = h.get_by_label("first").rect();
         let second = h.get_by_label("second").rect();
-        let close = h.get_all_by_label(egui_phosphor::regular::X).map(|n| n.rect()).collect::<Vec<_>>();
-        let close = close.iter().find(|r| r.left() > first.left() && r.right() < second.left()).unwrap();
-        // what the eye sees: from the end of the tab's text to the icon, and from the icon to the next tab's
-        // text (buttons pad their text on both sides)
-        let pad = crate::theme::BUTTON_PADDING_X;
-        let before = close.center().x - (first.right() - pad);
-        let after = (second.left() + pad) - close.center().x;
-        assert!(after >= 2.0 * before, "the icon is {before} pt from its tab's text, {after} pt from the next");
+        let close: Vec<egui::Rect> = h.get_all_by_label(egui_phosphor::regular::X).map(|n| n.rect()).collect();
+        assert!(close.iter().any(|x| first.contains(x.center())), "a close button inside the first tab");
+        assert!(close.iter().any(|x| second.contains(x.center())), "a close button inside the second tab");
+        let close = close.iter().find(|x| first.contains(x.center())).unwrap();
+        assert!(close.right() <= first.right() + 2.0, "the icon ends inside the tab");
+    }
+
+    #[test]
+    fn clicking_the_close_button_inside_a_tab_closes_that_tab() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repos = vec![repo(tmp.path(), "first"), repo(tmp.path(), "second")];
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(900.0, 300.0))
+            .build_eframe(move |cc| GitoutApp::new(cc, repos, false));
+        h.run_steps(4);
+        let first = h.get_by_label("first").rect();
+        let x = h.get_all_by_label(egui_phosphor::regular::X).find(|n| first.contains(n.rect().center())).unwrap();
+        x.click();
+        h.run_steps(4);
+        let names: Vec<&str> = h.state().tabs.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["second"]);
     }
 }
